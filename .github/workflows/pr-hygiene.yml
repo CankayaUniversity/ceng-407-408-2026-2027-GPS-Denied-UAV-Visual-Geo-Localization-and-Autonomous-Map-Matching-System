@@ -1,0 +1,29 @@
+name: pr-hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  pr-hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check PR title (Conventional Commits) and linked issue
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          fail=0
+          if ! printf '%s' "$PR_TITLE" | grep -Eq '^(feat|fix|exp|docs|refactor|test|chore|ci|perf|build)(\([a-z0-9_-]+\))?!?: .+'; then
+            echo "::error::PR title must follow Conventional Commits, e.g. 'feat(retrieval): add GeM pooling'"
+            fail=1
+          fi
+          if ! printf '%s' "$PR_BODY" | grep -Eiq '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?) #[0-9]+'; then
+            echo "::error::PR body must link an issue, e.g. 'Closes #12' (or 'Refs #12' for partial work)"
+            fail=1
+          fi
+          exit $fail
