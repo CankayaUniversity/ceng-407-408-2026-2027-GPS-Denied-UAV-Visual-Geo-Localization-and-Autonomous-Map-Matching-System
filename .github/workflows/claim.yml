@@ -20,11 +20,12 @@ concurrency:
 jobs:
   claim:
     # Issues only (not PRs), and only when the comment starts with a known command.
+    # Must be wrapped in ${{ }}: an `if` that starts with `!` is otherwise not evaluated as intended.
     if: >-
-      !github.event.issue.pull_request && (
+      ${{ !github.event.issue.pull_request && (
         startsWith(github.event.comment.body, '/claim') ||
         startsWith(github.event.comment.body, '/release') ||
-        startsWith(github.event.comment.body, '/unclaim'))
+        startsWith(github.event.comment.body, '/unclaim')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
