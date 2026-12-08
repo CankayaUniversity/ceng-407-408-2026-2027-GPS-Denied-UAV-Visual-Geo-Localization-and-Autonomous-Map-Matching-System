@@ -1,0 +1,76 @@
+[project]
+name = "uav-geoloc"
+version = "0.1.0"
+description = "GNSS-denied UAV visual geo-localization at the ground control station"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pre-commit>=4.0",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/uav_geoloc"]
+
+# ---------- ruff ----------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["data", "artifacts"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # pycodestyle
+    "F",       # pyflakes
+    "I",       # isort
+    "B",       # bugbear
+    "UP",      # pyupgrade
+    "SIM",     # simplify
+    "NPY",     # numpy-specific
+    "PT",      # pytest style
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+# ---------- mypy ----------
+[tool.mypy]
+python_version = "3.12"
+files = ["src", "scripts"]
+strict = false
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+ignore_missing_imports = true
+
+# ---------- pytest ----------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = [
+    "slow: takes more than a few seconds",
+    "gpu: requires a CUDA GPU",
+    "integration: needs real model weights or datasets",
+]
+
+[tool.coverage.run]
+source = ["uav_geoloc"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

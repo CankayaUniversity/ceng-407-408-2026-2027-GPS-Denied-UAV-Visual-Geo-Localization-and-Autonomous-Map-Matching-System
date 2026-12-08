@@ -1,0 +1,49 @@
+name: Feature / task
+description: New functionality or a unit of work (also docs, refactor, test, chore, ci)
+title: "feat(<area>): "
+labels: ["type:feature", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Follow the `create-issue` skill (`.claude/skills/create-issue/SKILL.md`). Keep it to about one PR; split bigger work into sub-issues.
+        If this isn't a feature, change the title prefix and the `type:` label (docs/refactor/test/chore/ci).
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should exist or work when this is done, and why it matters for the pipeline.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Verifiable conditions. Each should map to a test or a measurable result.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Tasks
+      description: Concrete implementation steps, including tests.
+      value: |
+        - [ ] Write tests for the acceptance criteria
+        - [ ]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options: [data, map-tiling, retrieval, matching, pose, confidence, comms-sim, evaluation, gcs-ui, infra]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes / references
+      description: Related issues (blocked by, parent), papers, proposal sections, links.

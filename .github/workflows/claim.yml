@@ -1,0 +1,100 @@
+name: claim
+
+# Issue comment commands (first line of the comment):
+#   /claim           assign yourself (fails politely if someone else has it)
+#   /release         unassign yourself
+#   /unclaim @user   free an issue someone else claimed (e.g. abandoned work)
+# Only repository collaborators/members can use these commands.
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: claim-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  claim:
+    # Issues only (not PRs), and only when the comment starts with a known command.
+    if: >-
+      !github.event.issue.pull_request && (
+        startsWith(github.event.comment.body, '/claim') ||
+        startsWith(github.event.comment.body, '/release') ||
+        startsWith(github.event.comment.body, '/unclaim'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.issue.number;
+            const comment = context.payload.comment;
+            const actor = comment.user.login;
+            const LABEL = 'status:claimed';
+
+            const reply = body => github.rest.issues.createComment({ owner, repo, issue_number, body });
+            const react = content => github.rest.reactions.createForIssueComment({ owner, repo, comment_id: comment.id, content });
+
+            const [cmd, arg] = comment.body.trim().split(/\r?\n/)[0].trim().split(/\s+/);
+            if (!['/claim', '/release', '/unclaim'].includes(cmd)) return;  // e.g. "/claimed" → ignore
+
+            if (!['OWNER', 'MEMBER', 'COLLABORATOR'].includes(comment.author_association)) {
+              await react('confused');
+              return reply(`@${actor} only repository collaborators can use \`${cmd}\`.`);
+            }
+
+            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number });
+            const assignees = issue.assignees.map(a => a.login);
+            const hasLabel = issue.labels.some(l => (l.name ?? l) === LABEL);
+            const addLabel = () => hasLabel ? null :
+              github.rest.issues.addLabels({ owner, repo, issue_number, labels: [LABEL] });
+            const dropLabel = () => !hasLabel ? null :
+              github.rest.issues.removeLabel({ owner, repo, issue_number, name: LABEL }).catch(() => {});
+
+            if (issue.state === 'closed') {
+              await react('confused');
+              return reply(`@${actor} this issue is closed.`);
+            }
+
+            if (cmd === '/claim') {
+              if (assignees.includes(actor)) { await addLabel(); return react('+1'); }
+              if (assignees.length > 0) {
+                await react('confused');
+                return reply(`@${actor} already claimed by ${assignees.map(a => '@' + a).join(', ')}. ` +
+                             `Ask them to \`/release\` it, or use \`/unclaim @user\` if it was abandoned.`);
+              }
+              await github.rest.issues.addAssignees({ owner, repo, issue_number, assignees: [actor] });
+              await addLabel();
+              return react('+1');
+            }
+
+            if (cmd === '/release') {
+              if (!assignees.includes(actor)) {
+                await react('confused');
+                return reply(`@${actor} you are not assigned to this issue.`);
+              }
+              await github.rest.issues.removeAssignees({ owner, repo, issue_number, assignees: [actor] });
+              if (assignees.length === 1) await dropLabel();
+              return react('+1');
+            }
+
+            if (cmd === '/unclaim') {
+              const target = (arg ?? '').replace(/^@/, '');
+              if (!target) {
+                await react('confused');
+                return reply(`@${actor} usage: \`/unclaim @user\``);
+              }
+              if (!assignees.includes(target)) {
+                await react('confused');
+                return reply(`@${actor} @${target} is not assigned to this issue.`);
+              }
+              await github.rest.issues.removeAssignees({ owner, repo, issue_number, assignees: [target] });
+              if (assignees.length === 1) await dropLabel();
+              await react('+1');
+              return reply(`@${target} was unassigned by @${actor}. The issue is free to \`/claim\`.`);
+            }
