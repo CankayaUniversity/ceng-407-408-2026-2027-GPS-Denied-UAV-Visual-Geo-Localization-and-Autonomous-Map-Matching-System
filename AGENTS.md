@@ -2,10 +2,19 @@
 
 Guidance for AI coding agents working in this repository.
 
+## Playbooks
+Step-by-step procedures in `.agents/playbooks/`, written for any AI tool or human. When a task matches one,
+follow it exactly.
+
+| Task | Playbook |
+|---|---|
+| Create an issue (title, labels, acceptance criteria, tasks, sub-issues) | `.agents/playbooks/create-issue.md` |
+
 ## Workflow (mandatory for every change)
-1. **Issue first.** Every change starts from a GitHub issue. Find one (`gh issue list`) or create one with
-   `gh issue create` that has a clear goal, acceptance criteria and labels (`type:*`, `area:*`). Keep issues small
-   (about one PR, < ~400 changed lines). Split anything larger into sub-issues.
+1. **Issue first.** Every change starts from a GitHub issue. Find one (`gh issue list`) or create one by
+   following `.agents/playbooks/create-issue.md`. Then **claim it** by commenting `/claim`
+   (`gh issue comment <N> --body "/claim"`). Don't start on an issue someone else has claimed. Comment `/release`
+   if you stop working on it. `/unclaim @user` frees an abandoned issue.
 2. **Branch per change.** Never commit to `main`. Branch from an up-to-date `main`:
    `git switch main && git pull --ff-only && git switch -c <type>/<issue#>-<slug>`
    (types: `feat`, `fix`, `exp`, `docs`, `refactor`, `test`, `chore`, `ci`). One issue → one branch → one PR.
