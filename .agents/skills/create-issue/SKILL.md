@@ -135,4 +135,6 @@ gh api -X POST repos/{owner}/{repo}/issues/<parent-number>/sub_issues -F sub_iss
 - Report the issue URL.
 - To start working on it right away, claim it: `gh issue comment <N> --body "/claim"`, then follow the
   workflow in `AGENTS.md` (branch `<type>/<N>-<slug>`).
+  On **Windows Git Bash**, use `MSYS_NO_PATHCONV=1 gh issue comment <N> --body "/claim"`. Otherwise Git Bash
+  turns `/claim` into a Windows path and the bot ignores it. Check the posted comment reads exactly `/claim`.
 - Don't create issues in bulk without a human confirming the list first.

@@ -20,6 +20,9 @@ If your tool doesn't load skills automatically, open the file and follow it.
    following the `create-issue` skill. Then **claim it** by commenting `/claim`
    (`gh issue comment <N> --body "/claim"`). Don't start on an issue someone else has claimed. Comment `/release`
    if you stop working on it. `/unclaim @user` frees an abandoned issue.
+   **Windows Git Bash:** prefix with `MSYS_NO_PATHCONV=1` (`MSYS_NO_PATHCONV=1 gh issue comment <N> --body "/claim"`).
+   Without it, Git Bash rewrites `/claim` into a Windows path like `C:/Program Files/Git/claim`, and the bot
+   ignores the comment. PowerShell, cmd, macOS/Linux and the browser are not affected.
 2. **Branch per change.** Never commit to `main`. Branch from an up-to-date `main`:
    `git switch main && git pull --ff-only && git switch -c <type>/<issue#>-<slug>`
    (types: `feat`, `fix`, `exp`, `docs`, `refactor`, `test`, `chore`, `ci`). One issue → one branch → one PR.
