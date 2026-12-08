@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Follow `.agents/playbooks/create-issue.md`. Keep it to about one PR; split bigger work into sub-issues.
+        Follow the `create-issue` skill (`.claude/skills/create-issue/SKILL.md`). Keep it to about one PR; split bigger work into sub-issues.
         If this isn't a feature, change the title prefix and the `type:` label (docs/refactor/test/chore/ci).
   - type: textarea
     id: goal

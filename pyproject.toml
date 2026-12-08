@@ -49,7 +49,7 @@ select = [
 # ---------- mypy ----------
 [tool.mypy]
 python_version = "3.12"
-files = ["src"]
+files = ["src", "scripts"]
 strict = false
 disallow_untyped_defs = true
 warn_unused_ignores = true

@@ -37,6 +37,9 @@ jobs:
       - name: Type check
         run: uv run mypy
 
+      - name: Antigravity skills in sync with .claude/skills
+        run: uv run python scripts/sync_skills.py --check
+
       - name: Tests (fast, CPU-only)
         run: uv run pytest -m "not slow and not gpu and not integration" --cov --cov-report=term --cov-report=xml
 

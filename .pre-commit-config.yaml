@@ -21,3 +21,9 @@ repos:
         entry: uv run ruff check --fix
         language: system
         types: [python]
+      - id: sync-skills
+        name: sync Antigravity skills from .claude/skills
+        entry: uv run python scripts/sync_skills.py
+        language: system
+        files: ^(\.claude/skills/|\.agents/skills/|scripts/sync_skills\.py)
+        pass_filenames: false

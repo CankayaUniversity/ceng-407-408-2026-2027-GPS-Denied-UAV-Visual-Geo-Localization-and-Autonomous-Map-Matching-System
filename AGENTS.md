@@ -2,17 +2,22 @@
 
 Guidance for AI coding agents working in this repository.
 
-## Playbooks
-Step-by-step procedures in `.agents/playbooks/`, written for any AI tool or human. When a task matches one,
-follow it exactly.
+## Skills
+Step-by-step procedures written for any AI tool or human. When a task matches one, follow it exactly.
+If your tool doesn't load skills automatically, open the file and follow it.
 
-| Task | Playbook |
+| Task | Skill |
 |---|---|
-| Create an issue (title, labels, acceptance criteria, tasks, sub-issues) | `.agents/playbooks/create-issue.md` |
+| Create an issue (title, labels, acceptance criteria, tasks, sub-issues) | `.claude/skills/create-issue/SKILL.md` |
+
+- **Source of truth:** `.claude/skills/<name>/` (Claude Code format). Edit skills only there.
+- `.agents/skills/<name>/` is the **generated** Antigravity copy (frontmatter reduced to `name` and `description`).
+  After editing a skill, run `uv run python scripts/sync_skills.py`. The pre-commit hook does this
+  automatically, and CI fails if the copies are out of sync.
 
 ## Workflow (mandatory for every change)
 1. **Issue first.** Every change starts from a GitHub issue. Find one (`gh issue list`) or create one by
-   following `.agents/playbooks/create-issue.md`. Then **claim it** by commenting `/claim`
+   following the `create-issue` skill. Then **claim it** by commenting `/claim`
    (`gh issue comment <N> --body "/claim"`). Don't start on an issue someone else has claimed. Comment `/release`
    if you stop working on it. `/unclaim @user` frees an abandoned issue.
 2. **Branch per change.** Never commit to `main`. Branch from an up-to-date `main`:
