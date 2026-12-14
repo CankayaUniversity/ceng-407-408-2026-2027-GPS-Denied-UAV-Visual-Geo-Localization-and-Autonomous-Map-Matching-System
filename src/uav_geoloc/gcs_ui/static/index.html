@@ -66,6 +66,7 @@
     }
     .badge strong { color: var(--text); }
     .badge.scope { border-color: #334155; color: var(--cyan); }
+    .badge.mode-static { border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
 
     main {
       display: grid;
@@ -175,6 +176,7 @@
       font-size: 12px;
       color: var(--muted);
     }
+    .field.disabled { opacity: 0.45; }
     .field label {
       display: flex;
       justify-content: space-between;
@@ -301,6 +303,7 @@
       <span class="badge">CRS: <strong id="badge-crs">&mdash;</strong></span>
       <span class="badge">Tiles: <strong id="badge-tiles">&mdash;</strong></span>
       <span class="badge">Model: <strong id="badge-model">&mdash;</strong></span>
+      <span class="badge" id="badge-mode">Mode: <strong>detecting...</strong></span>
       <span class="badge scope">Visualization Only &middot; No Flight Control</span>
     </div>
   </header>
@@ -309,7 +312,7 @@
     <section class="panel">
       <div class="panel-title">
         <span>Reference Map Overlay</span>
-        <span id="map-hint">Click anywhere on the map to run live PyTorch localization</span>
+        <span id="map-hint">Click anywhere on the map to run localization</span>
       </div>
       <div class="map-stage" id="map-stage">
         <img id="map-img" alt="Reference satellite/synthetic map" />
@@ -367,11 +370,11 @@
           <label for="ctrl-heading-err">Heading Error <span id="val-heading-err">0&deg;</span></label>
           <input id="ctrl-heading-err" type="range" min="0" max="45" step="5" value="0" />
         </div>
-        <div class="field">
+        <div class="field" id="field-noise">
           <label for="ctrl-noise">Image Noise (&sigma;) <span id="val-noise">0</span></label>
           <input id="ctrl-noise" type="range" min="0" max="25" step="1" value="0" />
         </div>
-        <div class="field">
+        <div class="field" id="field-bright">
           <label for="ctrl-bright">Brightness <span id="val-bright">1.00x</span></label>
           <input id="ctrl-bright" type="range" min="0.7" max="1.3" step="0.05" value="1.0" />
         </div>
@@ -411,7 +414,10 @@
 
   <script>
     const state = {
+      mode: "live", // "live" | "static"
       map: null,
+      staticBundle: null,
+      staticPointId: 0,
       lastPoint: null,
       lastHeading: null,
       busy: false,
@@ -436,6 +442,12 @@
       return el;
     }
 
+    function nearestValue(arr, target) {
+      return arr.reduce((best, cur) =>
+        Math.abs(cur - target) < Math.abs(best - target) ? cur : best
+      , arr[0]);
+    }
+
     function drawOverlay(res) {
       const svg = $("map-svg");
       svg.innerHTML = "";
@@ -444,6 +456,20 @@
       const h = state.map.height;
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
       const strokeBase = Math.max(2, Math.round(Math.max(w, h) / 400));
+
+      // In static mode, show all available clickable sample UAV pins faintly
+      if (state.mode === "static" && state.staticBundle) {
+        for (const pt of state.staticBundle.sample_points) {
+          const isSelected = pt.id === state.staticPointId;
+          svg.appendChild(svgEl("circle", {
+            cx: pt.col, cy: pt.row,
+            r: isSelected ? strokeBase * 3.4 : strokeBase * 2.2,
+            fill: isSelected ? "none" : "rgba(229, 237, 248, 0.25)",
+            stroke: isSelected ? "#e5edf8" : "rgba(229, 237, 248, 0.7)",
+            "stroke-width": strokeBase * 0.9,
+          }));
+        }
+      }
 
       // Search radius R circle around prior
       if (res.prior_xy && res.search_radius_m) {
@@ -529,12 +555,15 @@
       banner.classList.remove("ok", "rejected", "busy");
       if (res.status === "ok") {
         banner.classList.add("ok");
-        $("status-text").textContent = "POSITION FIXED (LIVE PYTORCH)";
+        $("status-text").textContent =
+          state.mode === "live"
+            ? "POSITION FIXED (LIVE PYTORCH)"
+            : "POSITION FIXED (PRECOMPUTED PYTORCH)";
       } else {
         banner.classList.add("rejected");
         $("status-text").textContent = "NO RELIABLE POSITION FOUND";
       }
-      $("status-latency").textContent = `${res.elapsed_ms.toFixed(1)} ms`;
+      $("status-latency").textContent = `${Number(res.elapsed_ms).toFixed(1)} ms`;
 
       $("kpi-err").textContent = res.horizontal_error_m !== null ? `${res.horizontal_error_m.toFixed(1)} m` : "Rejected";
       $("kpi-conf").textContent = res.confidence !== null ? res.confidence.toFixed(3) : "—";
@@ -581,7 +610,59 @@
       drawOverlay(res);
     }
 
+    function renderStaticScenario() {
+      const b = state.staticBundle;
+      const desc = $("ctrl-desc").value;
+      const herr = nearestValue(b.options.heading_errors_deg, Number($("ctrl-heading-err").value));
+      $("ctrl-heading-err").value = String(herr);
+      $("val-heading-err").textContent = `${herr}°`;
+
+      const radRaw = $("ctrl-radius").value;
+      const radKey = radRaw ? radRaw : "full";
+      const key = `${state.staticPointId}|${desc}|${herr}|${radKey}`;
+      const raw = b.scenarios[key];
+      if (!raw) return;
+
+      const imgs = b.query_images[raw.query_key] || { query: "", north_aligned: "" };
+      const tiles = (raw.top_k_tiles || []).map((t) => ({
+        ...t,
+        image_data_url: b.tile_images[String(t.tile_index)] || "",
+      }));
+
+      const thresh = Number($("ctrl-thresh").value);
+      const rejected = raw.status !== "ok" || (raw.confidence !== null && raw.confidence < thresh);
+      const hydrated = {
+        ...raw,
+        query: imgs.query,
+        north_aligned: imgs.north_aligned,
+        top_k_tiles: tiles,
+        status: rejected ? "no reliable position found" : "ok",
+        predicted_xy: rejected ? null : raw.predicted_xy,
+        horizontal_error_m: rejected ? null : raw.horizontal_error_m,
+        error_radius_m: rejected ? null : raw.error_radius_m,
+        heading_deg: rejected ? null : raw.heading_deg,
+      };
+      renderResult(hydrated);
+    }
+
     async function runLocalization(point, heading) {
+      if (state.mode === "static") {
+        if (point && state.staticBundle) {
+          let bestId = 0;
+          let bestDist = Infinity;
+          for (const pt of state.staticBundle.sample_points) {
+            const d = Math.hypot(pt.col - point.col, pt.row - point.row);
+            if (d < bestDist) {
+              bestDist = d;
+              bestId = pt.id;
+            }
+          }
+          state.staticPointId = bestId;
+        }
+        renderStaticScenario();
+        return;
+      }
+
       if (state.busy) return;
       state.busy = true;
       $("btn-random").disabled = true;
@@ -645,28 +726,79 @@
       }
     }
 
-    async function init() {
-      const resp = await fetch("/api/state");
-      const data = await resp.json();
-      state.map = data.map;
-      $("badge-map").textContent = state.map.name;
-      $("badge-crs").textContent = state.map.epsg ? `UTM EPSG:${state.map.epsg}` : "Local Metric";
-      $("badge-tiles").textContent = String(state.map.num_tiles);
-      $("badge-model").textContent = state.map.model_name;
-      $("map-img").src = state.map.image_data_url;
+    function applyMapHeader(map, artifacts) {
+      state.map = map;
+      $("badge-map").textContent = map.name;
+      $("badge-crs").textContent = map.epsg ? `UTM EPSG:${map.epsg}` : "Local Metric";
+      $("badge-tiles").textContent = String(map.num_tiles);
+      $("badge-model").textContent = map.model_name;
+      $("map-img").src = map.image_data_url;
 
       const descSel = $("ctrl-desc");
       descSel.innerHTML = "";
-      for (const d of state.map.descriptors) {
+      for (const d of map.descriptors) {
         const opt = document.createElement("option");
         opt.value = d;
         opt.textContent = d.toUpperCase();
         descSel.appendChild(opt);
       }
-      if (state.map.descriptors.includes("gem")) descSel.value = "gem";
+      if (map.descriptors.includes("gem")) descSel.value = "gem";
+      renderArtifacts(artifacts);
+    }
 
-      renderArtifacts(data.artifacts);
-      await runLocalization(null, null);
+    async function init() {
+      // Try live local PyTorch API first; fall back to static Vercel demo_data.json.
+      try {
+        const resp = await fetch("/api/state");
+        if (resp.ok) {
+          const data = await resp.json();
+          state.mode = "live";
+          $("badge-mode").innerHTML = "Mode: <strong>Live PyTorch</strong>";
+          $("map-hint").textContent = "Click anywhere on the map to run live PyTorch localization";
+          applyMapHeader(data.map, data.artifacts);
+          await runLocalization(null, null);
+          return;
+        }
+      } catch (_err) {
+        // Fall through to static bundle
+      }
+
+      const resp = await fetch("./demo_data.json");
+      const bundle = await resp.json();
+      state.mode = "static";
+      state.staticBundle = bundle;
+      state.staticPointId = 0;
+
+      const badge = $("badge-mode");
+      badge.classList.add("mode-static");
+      badge.innerHTML = "Mode: <strong>Static Snapshot (Vercel)</strong>";
+      $("map-hint").textContent = "Click any sample pin on the map (or Next UAV Frame) to inspect precomputed DINOv2 results";
+      $("btn-random").textContent = "Next Sample UAV Frame";
+      $("btn-rerun").textContent = "Reset Controls";
+
+      // Configure radius options to match exported static bundle
+      const radSel = $("ctrl-radius");
+      radSel.innerHTML = "";
+      for (const r of bundle.options.search_radii_m) {
+        const opt = document.createElement("option");
+        opt.value = r === null ? "" : String(r);
+        opt.textContent = r === null ? "Full Map (No Prior)" : `${r} m`;
+        radSel.appendChild(opt);
+      }
+      // Configure heading error slider bounds to exported levels
+      const herrs = bundle.options.heading_errors_deg;
+      $("ctrl-heading-err").min = String(Math.min(...herrs));
+      $("ctrl-heading-err").max = String(Math.max(...herrs));
+      $("ctrl-heading-err").step = "10";
+
+      // Noise & brightness perturbations require live backend
+      $("ctrl-noise").disabled = true;
+      $("ctrl-bright").disabled = true;
+      $("field-noise").classList.add("disabled");
+      $("field-bright").classList.add("disabled");
+
+      applyMapHeader(bundle.map, bundle.artifacts);
+      renderStaticScenario();
     }
 
     $("map-stage").addEventListener("click", (ev) => {
@@ -677,13 +809,37 @@
       runLocalization({ col, row }, null);
     });
 
-    $("btn-random").addEventListener("click", () => runLocalization(null, null));
-    $("btn-rerun").addEventListener("click", () => {
-      runLocalization(state.lastPoint, state.lastHeading);
+    $("btn-random").addEventListener("click", () => {
+      if (state.mode === "static" && state.staticBundle) {
+        state.staticPointId = (state.staticPointId + 1) % state.staticBundle.sample_points.length;
+        renderStaticScenario();
+      } else {
+        runLocalization(null, null);
+      }
     });
 
+    $("btn-rerun").addEventListener("click", () => {
+      if (state.mode === "static") {
+        $("ctrl-heading-err").value = "0";
+        $("val-heading-err").textContent = "0°";
+        $("ctrl-radius").value = "";
+        $("ctrl-thresh").value = "0";
+        $("val-thresh").textContent = "0.00";
+        renderStaticScenario();
+      } else {
+        runLocalization(state.lastPoint, state.lastHeading);
+      }
+    });
+
+    $("ctrl-desc").addEventListener("change", () => {
+      if (state.mode === "static") renderStaticScenario();
+    });
+    $("ctrl-radius").addEventListener("change", () => {
+      if (state.mode === "static") renderStaticScenario();
+    });
     $("ctrl-heading-err").addEventListener("input", (e) => {
       $("val-heading-err").textContent = `${e.target.value}°`;
+      if (state.mode === "static") renderStaticScenario();
     });
     $("ctrl-noise").addEventListener("input", (e) => {
       $("val-noise").textContent = e.target.value;
@@ -693,6 +849,7 @@
     });
     $("ctrl-thresh").addEventListener("input", (e) => {
       $("val-thresh").textContent = Number(e.target.value).toFixed(2);
+      if (state.mode === "static") renderStaticScenario();
     });
 
     init();

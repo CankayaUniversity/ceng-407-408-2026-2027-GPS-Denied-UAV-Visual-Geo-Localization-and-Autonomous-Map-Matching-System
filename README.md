@@ -25,3 +25,13 @@ uv run python scripts/launch_gcs_ui.py
 ```
 
 By default it loads `data/ornek_harita.tif` + `data/karolar.npz` when present, or falls back to a synthetic map (`--synthetic`). Pass `--stub` to preview the UI offline without loading DINOv2 weights.
+
+### Static Vercel Deployment
+
+To regenerate the static bundle under `web/` (configured via `vercel.json` for direct static hosting on Vercel without Python serverless size limits):
+
+```bash
+uv run python scripts/export_gcs_static.py --output web
+```
+
+Connect the GitHub repository to Vercel (or run `vercel --prod`) and Vercel will serve `web/` directly.

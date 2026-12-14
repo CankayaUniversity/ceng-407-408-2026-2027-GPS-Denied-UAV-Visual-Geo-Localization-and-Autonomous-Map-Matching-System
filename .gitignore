@@ -39,6 +39,7 @@ wandb/
 .env
 .env.*
 !.env.example
+.vercel/
 
 # OS / editors
 .DS_Store
