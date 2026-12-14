@@ -1,0 +1,420 @@
+"""Live PyTorch retrieval engine and experiment artifact loader for the GCS web UI."""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from uav_geoloc.datasets.swissimage import render_georeferenced_frame
+from uav_geoloc.features import DinoV2Extractor, l2_normalize
+from uav_geoloc.gcs_ui.schema import (
+    LocalizationPayload,
+    LocalizationStatus,
+    MapMetadataPayload,
+    TileCandidatePayload,
+    encode_png_data_url,
+)
+from uav_geoloc.maps import load_utm_map
+from uav_geoloc.synthetic import align_north, make_world
+from uav_geoloc.tiling import Tile, ground_footprint_m, make_tiles
+
+ExtractorFn = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
+
+
+def make_offline_stub_extractor(dim: int = 32) -> ExtractorFn:
+    """Fast deterministic RGB-grid descriptor stub for offline tests and UI demos."""
+
+    def _extract(images: list[np.ndarray]) -> dict[str, np.ndarray]:
+        vecs: list[np.ndarray] = []
+        for img in images:
+            arr = img.astype(np.float64) / 255.0
+            h, w = arr.shape[:2]
+            gh, gw = max(1, h // 4), max(1, w // 4)
+            grid_means: list[float] = []
+            for r in range(4):
+                for c in range(4):
+                    patch = arr[r * gh : (r + 1) * gh, c * gw : (c + 1) * gw]
+                    if patch.size == 0:
+                        grid_means.extend([0.0, 0.0])
+                    else:
+                        grid_means.append(float(patch[..., 0].mean() - patch[..., 2].mean()))
+                        grid_means.append(float(patch.mean()))
+            vec = np.array(grid_means[:dim], dtype=np.float64)
+            if len(vec) < dim:
+                vec = np.pad(vec, (0, dim - len(vec)))
+            vecs.append(vec)
+        mat = l2_normalize(np.stack(vecs, axis=0))
+        return {"cls": mat, "gem": mat}
+
+    return _extract
+
+
+def _describe_batched(
+    extractor: ExtractorFn,
+    images: list[np.ndarray],
+    batch_size: int = 16,
+) -> dict[str, np.ndarray]:
+    parts = [extractor(images[i : i + batch_size]) for i in range(0, len(images), batch_size)]
+    return {key: np.concatenate([p[key] for p in parts], axis=0) for key in parts[0]}
+
+
+def load_experiment_artifacts(artifacts_dir: Path | None) -> list[dict[str, Any]]:
+    """Discover saved ``results.json`` files produced by ``scripts/run_experiment.py``."""
+    if artifacts_dir is None or not artifacts_dir.is_dir():
+        return []
+    runs: list[dict[str, Any]] = []
+    for results_file in sorted(artifacts_dir.glob("*/results.json"), reverse=True):
+        try:
+            payload = json.loads(results_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(payload, dict) and "metrics" in payload:
+            runs.append(
+                {
+                    "run_dir": results_file.parent.name,
+                    "experiment": payload.get("experiment", results_file.parent.name),
+                    "dataset": payload.get("dataset", "unknown"),
+                    "split": payload.get("split", "unknown"),
+                    "commit_hash": str(payload.get("commit_hash", "unknown"))[:8],
+                    "timestamp_utc": payload.get("timestamp_utc", ""),
+                    "metrics": payload.get("metrics", []),
+                }
+            )
+    return runs
+
+
+class GCSSceneEngine:
+    """In-memory map, indexed tile descriptors, and live single-query localization engine."""
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        map_image: np.ndarray,
+        transform: tuple[float, float, float, float, float, float],
+        epsg: int | None,
+        tiles: list[Tile],
+        tile_descriptors: dict[str, np.ndarray],
+        footprint_m: float,
+        altitude_m: float,
+        fov_deg: float,
+        model_name: str,
+        extractor: ExtractorFn,
+        artifacts_dir: Path | None = None,
+        map_preview_max_side: int = 1000,
+    ) -> None:
+        if not tiles:
+            raise ValueError("tiles must be non-empty")
+        if not tile_descriptors:
+            raise ValueError("tile_descriptors must contain at least one descriptor key")
+
+        self.name = name
+        self.map_image = np.ascontiguousarray(map_image, dtype=np.uint8)
+        self.transform = transform
+        self.epsg = epsg
+        self.tiles = tiles
+        self.tile_xy = np.array([(t.x, t.y) for t in tiles], dtype=np.float64)
+        self.tile_descriptors = {
+            k: np.asarray(v, dtype=np.float64) for k, v in tile_descriptors.items()
+        }
+        self.footprint_m = footprint_m
+        self.altitude_m = altitude_m
+        self.fov_deg = fov_deg
+        self.model_name = model_name
+        self.extractor = extractor
+        self.artifacts_dir = artifacts_dir
+        self._query_counter = 0
+
+        self.map_metadata = MapMetadataPayload(
+            name=name,
+            width=int(self.map_image.shape[1]),
+            height=int(self.map_image.shape[0]),
+            transform=transform,
+            epsg=epsg,
+            footprint_m=footprint_m,
+            altitude_m=altitude_m,
+            fov_deg=fov_deg,
+            num_tiles=len(tiles),
+            descriptors=tuple(self.tile_descriptors.keys()),
+            model_name=model_name,
+            image_data_url=encode_png_data_url(self.map_image, max_side=map_preview_max_side),
+        )
+
+    @classmethod
+    def from_geotiff_and_npz(
+        cls,
+        map_path: Path,
+        features_path: Path,
+        *,
+        fov_deg: float = 70.0,
+        extractor: ExtractorFn | None = None,
+        artifacts_dir: Path | None = None,
+    ) -> GCSSceneEngine:
+        """Load a real GeoTIFF map and pre-extracted ``.npz`` tile descriptors."""
+        image, raw_transform, epsg = load_utm_map(str(map_path))
+        transform = (
+            float(raw_transform[0]),
+            float(raw_transform[1]),
+            float(raw_transform[2]),
+            float(raw_transform[3]),
+            float(raw_transform[4]),
+            float(raw_transform[5]),
+        )
+        npz = np.load(features_path)
+        xy = np.asarray(npz["xy"], dtype=np.float64)
+        windows = np.asarray(npz["pixel_window"], dtype=int)
+        tiles = [
+            Tile(col=int(col), row=int(row), size=int(size), x=float(x), y=float(y))
+            for (col, row, size), (x, y) in zip(windows, xy, strict=True)
+        ]
+        descriptors: dict[str, np.ndarray] = {}
+        for key in ("cls", "gem", "vlad"):
+            if key in npz.files:
+                descriptors[key] = np.asarray(npz[key], dtype=np.float64)
+        if not descriptors:
+            raise ValueError(f"No descriptor arrays ('cls'/'gem'/'vlad') found in {features_path}")
+
+        model_name = str(npz["model"].item()) if "model" in npz.files else "dinov2_vits14"
+        metres_per_pixel = abs(transform[0])
+        median_tile_px = float(np.median(windows[:, 2]))
+        footprint_m = median_tile_px * metres_per_pixel
+        altitude_m = footprint_m / (2.0 * math.tan(math.radians(fov_deg) / 2.0))
+
+        ext = extractor if extractor is not None else DinoV2Extractor(model_name=model_name)
+        return cls(
+            name=map_path.stem,
+            map_image=image,
+            transform=transform,
+            epsg=int(epsg),
+            tiles=tiles,
+            tile_descriptors=descriptors,
+            footprint_m=footprint_m,
+            altitude_m=altitude_m,
+            fov_deg=fov_deg,
+            model_name=model_name,
+            extractor=ext,
+            artifacts_dir=artifacts_dir,
+        )
+
+    @classmethod
+    def from_synthetic(
+        cls,
+        *,
+        map_size: int = 1200,
+        resolution_m: float = 0.5,
+        altitude_m: float = 80.0,
+        fov_deg: float = 70.0,
+        seed: int = 0,
+        model_name: str = "dinov2_vits14",
+        extractor: ExtractorFn | None = None,
+        batch_size: int = 16,
+        artifacts_dir: Path | None = None,
+    ) -> GCSSceneEngine:
+        """Build a synthetic north-up map scene and index its tiles."""
+        world = make_world(map_size, seed=seed)
+        transform = (resolution_m, 0.0, 0.0, 0.0, -resolution_m, 0.0)
+        footprint_m = ground_footprint_m(altitude_m, fov_deg)
+        tile_size = round(footprint_m / resolution_m)
+        tiles = make_tiles(map_size, map_size, tile_size, transform, overlap=0.5)
+        crops = [world[t.row : t.row + t.size, t.col : t.col + t.size] for t in tiles]
+
+        ext = extractor if extractor is not None else DinoV2Extractor(model_name=model_name)
+        descriptors = _describe_batched(ext, crops, batch_size=batch_size)
+        return cls(
+            name=f"synthetic_{map_size}px_seed{seed}",
+            map_image=world,
+            transform=transform,
+            epsg=None,
+            tiles=tiles,
+            tile_descriptors=descriptors,
+            footprint_m=footprint_m,
+            altitude_m=altitude_m,
+            fov_deg=fov_deg,
+            model_name=model_name if extractor is None else "stub-offline",
+            extractor=ext,
+            artifacts_dir=artifacts_dir,
+        )
+
+    def _safe_bounds_px(self) -> tuple[float, float, float, float]:
+        metres_per_pixel = abs(self.transform[0])
+        margin_px = (self.footprint_m / metres_per_pixel) * (math.sqrt(2.0) / 2.0)
+        h, w = self.map_image.shape[:2]
+        min_col = min(margin_px, w * 0.25)
+        max_col = max(w - margin_px, w * 0.75)
+        min_row = min(margin_px, h * 0.25)
+        max_row = max(h - margin_px, h * 0.75)
+        return min_col, max_col, min_row, max_row
+
+    def localize_at(
+        self,
+        *,
+        map_col: float | None = None,
+        map_row: float | None = None,
+        heading_deg: float | None = None,
+        heading_error_deg: float = 0.0,
+        descriptor: str = "gem",
+        search_radius_m: float | None = None,
+        noise_sigma: float = 0.0,
+        brightness_gain: float = 1.0,
+        top_k: int = 3,
+        confidence_threshold: float = 0.0,
+        seed: int | None = None,
+    ) -> LocalizationPayload:
+        """Render a nadir UAV query frame at a map location and localize it live."""
+        if descriptor not in self.tile_descriptors:
+            available = ", ".join(self.tile_descriptors)
+            raise ValueError(f"Unknown descriptor {descriptor!r}; available: {available}")
+        if top_k < 1:
+            raise ValueError("top_k must be at least 1")
+
+        self._query_counter += 1
+        rng = np.random.default_rng(self._query_counter if seed is None else seed)
+        min_col, max_col, min_row, max_row = self._safe_bounds_px()
+
+        if map_col is None or map_row is None:
+            col = float(rng.uniform(min_col, max_col))
+            row = float(rng.uniform(min_row, max_row))
+        else:
+            col = float(np.clip(map_col, min_col, max_col))
+            row = float(np.clip(map_row, min_row, max_row))
+
+        true_heading = (
+            float(rng.uniform(0.0, 360.0)) if heading_deg is None else float(heading_deg) % 360.0
+        )
+
+        a, _b, c, _d, e, f = self.transform
+        east = a * col + c
+        north = e * row + f
+
+        t0 = time.perf_counter()
+        raw_frame = render_georeferenced_frame(
+            self.map_image,
+            self.transform,
+            east,
+            north,
+            true_heading,
+            self.footprint_m,
+            size=224,
+        )
+        degraded = raw_frame.astype(np.float64) * brightness_gain
+        if noise_sigma > 0:
+            degraded = degraded + rng.normal(0.0, noise_sigma, size=raw_frame.shape)
+        query_u8 = np.clip(np.rint(degraded), 0, 255).astype(np.uint8)
+
+        sign = float(rng.choice([-1.0, 1.0])) if heading_error_deg != 0 else 1.0
+        telemetry_heading = (true_heading + sign * abs(heading_error_deg)) % 360.0
+        aligned_u8 = align_north(query_u8, telemetry_heading)
+
+        feats = self.extractor([aligned_u8])
+        query_vec = np.asarray(feats[descriptor][0], dtype=np.float64)
+        index_mat = self.tile_descriptors[descriptor]
+        similarities = index_mat @ query_vec
+
+        prior_xy: tuple[float, float] | None = None
+        if search_radius_m is not None and search_radius_m > 0:
+            angle = float(rng.uniform(0.0, 2.0 * math.pi))
+            offset = (search_radius_m / 2.0) * math.sqrt(float(rng.random()))
+            px = east + offset * math.cos(angle)
+            py = north + offset * math.sin(angle)
+            prior_xy = (px, py)
+            distances = np.hypot(self.tile_xy[:, 0] - px, self.tile_xy[:, 1] - py)
+            similarities = similarities.copy()
+            similarities[distances > search_radius_m] = -np.inf
+
+        k = min(top_k, len(self.tiles))
+        order = np.argsort(-similarities)[:k]
+        valid_indices = [int(i) for i in order if np.isfinite(similarities[int(i)])]
+
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+        top_tiles: list[TileCandidatePayload] = []
+        for rank_idx, tile_idx in enumerate(valid_indices, start=1):
+            t = self.tiles[tile_idx]
+            crop = self.map_image[t.row : t.row + t.size, t.col : t.col + t.size]
+            top_tiles.append(
+                TileCandidatePayload(
+                    tile_index=tile_idx,
+                    rank=rank_idx,
+                    col=t.col,
+                    row=t.row,
+                    size=t.size,
+                    x=t.x,
+                    y=t.y,
+                    similarity=float(similarities[tile_idx]),
+                    inlier_count=None,
+                    image_data_url=encode_png_data_url(crop, max_side=192),
+                )
+            )
+
+        if not top_tiles:
+            status: LocalizationStatus = "no reliable position found"
+            return LocalizationPayload(
+                query=encode_png_data_url(query_u8, max_side=224),
+                north_aligned=encode_png_data_url(aligned_u8, max_side=224),
+                top_k_tiles=(),
+                predicted_xy=None,
+                ground_truth_xy=(east, north),
+                prior_xy=prior_xy,
+                search_radius_m=search_radius_m,
+                heading_deg=None,
+                ground_truth_heading_deg=true_heading,
+                altitude_m=self.altitude_m,
+                confidence=0.0,
+                error_radius_m=None,
+                horizontal_error_m=None,
+                elapsed_ms=elapsed_ms,
+                descriptor=descriptor,
+                status=status,
+            )
+
+        top1 = top_tiles[0]
+        margin = (
+            (top1.similarity - top_tiles[1].similarity) if len(top_tiles) > 1 else top1.similarity
+        )
+        # Combine top-1 cosine similarity and top-2 margin into a bounded [0, 1] confidence proxy.
+        confidence = float(
+            np.clip(0.75 * max(top1.similarity, 0.0) + 0.25 * max(margin, 0.0), 0.0, 1.0)
+        )
+
+        if confidence < confidence_threshold:
+            status = "no reliable position found"
+            predicted_xy: tuple[float, float] | None = None
+            horizontal_error_m: float | None = None
+            error_radius_m: float | None = None
+            est_heading: float | None = None
+        else:
+            status = "ok"
+            predicted_xy = (top1.x, top1.y)
+            horizontal_error_m = float(math.hypot(top1.x - east, top1.y - north))
+            # Stage 5 preview radius (will be replaced by validation-calibrated 90% curve).
+            error_radius_m = float(self.footprint_m * (0.35 + 0.65 * (1.0 - confidence)))
+            est_heading = telemetry_heading
+
+        return LocalizationPayload(
+            query=encode_png_data_url(query_u8, max_side=224),
+            north_aligned=encode_png_data_url(aligned_u8, max_side=224),
+            top_k_tiles=tuple(top_tiles),
+            predicted_xy=predicted_xy,
+            ground_truth_xy=(east, north),
+            prior_xy=prior_xy,
+            search_radius_m=search_radius_m,
+            heading_deg=est_heading,
+            ground_truth_heading_deg=true_heading,
+            altitude_m=self.altitude_m,
+            confidence=confidence,
+            error_radius_m=error_radius_m,
+            horizontal_error_m=horizontal_error_m,
+            elapsed_ms=elapsed_ms,
+            descriptor=descriptor,
+            status=status,
+        )
+
+    def list_artifacts(self) -> list[dict[str, Any]]:
+        """Return saved experiment runs from ``artifacts_dir``."""
+        return load_experiment_artifacts(self.artifacts_dir)
