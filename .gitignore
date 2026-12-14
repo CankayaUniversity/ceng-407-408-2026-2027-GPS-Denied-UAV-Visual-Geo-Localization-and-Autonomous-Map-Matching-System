@@ -17,6 +17,9 @@ htmlcov/
 
 # Data, models, outputs (never commit)
 data/
+uav_visloc/
+UAV-VisLoc/
+swissimage/
 artifacts/
 outputs/
 runs/
@@ -31,6 +34,23 @@ wandb/
 *.index
 *.tif
 *.tiff
+*.tfw
+*.tif.aux.xml
+*.ovr
+*.jp2
+*.ecw
+*.h5
+*.hdf5
+*.parquet
+*.feather
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.rar
+*.7z
+configs/*.local.yaml
+configs/*.local.yml
 
 # Notebooks checkpoints
 .ipynb_checkpoints/
