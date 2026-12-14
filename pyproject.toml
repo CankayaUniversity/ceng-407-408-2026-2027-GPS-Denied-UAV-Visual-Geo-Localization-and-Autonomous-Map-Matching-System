@@ -11,6 +11,8 @@ dependencies = [
     "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "torch>=2.3; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "rasterio>=1.4",
+    "pyyaml>=6.0.4",
+    "python-dotenv>=1.2.4",
 ]
 
 [project.optional-dependencies]
@@ -28,6 +30,7 @@ dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "ruff>=0.8",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 
 [tool.uv]
