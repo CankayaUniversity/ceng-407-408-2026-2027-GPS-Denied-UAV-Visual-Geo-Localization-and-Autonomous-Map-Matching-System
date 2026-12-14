@@ -38,6 +38,7 @@ wandb/
 # Env / secrets
 .env
 .env.*
+!.env.example
 
 # OS / editors
 .DS_Store
