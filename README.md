@@ -15,3 +15,13 @@ The pipeline is evaluated on public UAV satellite datasets with geographically d
 | Emir Kaan Ertuğrul | 202211024 |
 | Gönenç Narin | 202311056 |
 | Yasin Vardar | 202311082 |
+
+## Web GCS Viewer
+
+Launch the local web-based GCS visualization interface (backed by PyTorch DINOv2):
+
+```bash
+uv run python scripts/launch_gcs_ui.py
+```
+
+By default it loads `data/ornek_harita.tif` + `data/karolar.npz` when present, or falls back to a synthetic map (`--synthetic`). Pass `--stub` to preview the UI offline without loading DINOv2 weights.
