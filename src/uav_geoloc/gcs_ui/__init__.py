@@ -5,6 +5,7 @@ from uav_geoloc.gcs_ui.engine import (
     load_experiment_artifacts,
     make_offline_stub_extractor,
 )
+from uav_geoloc.gcs_ui.export import export_static_bundle
 from uav_geoloc.gcs_ui.schema import (
     GCSArtifactPayload,
     LocalizationPayload,
@@ -33,6 +34,7 @@ __all__ = [
     "dispatch_request",
     "encode_png_bytes",
     "encode_png_data_url",
+    "export_static_bundle",
     "load_experiment_artifacts",
     "load_gcs_payload",
     "load_index_html",
