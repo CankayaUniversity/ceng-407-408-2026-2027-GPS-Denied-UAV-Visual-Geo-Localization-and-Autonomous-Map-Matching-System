@@ -621,9 +621,7 @@ class UAVVisLocDataset:
         for region in self.list_regions(split, allow_test=allow_test):
             yield self.load_flight(region, allow_test=allow_test)
 
-    def iter_frames(
-        self, split: str = "dev", *, allow_test: bool = False
-    ) -> Iterator[FlightFrame]:
+    def iter_frames(self, split: str = "dev", *, allow_test: bool = False) -> Iterator[FlightFrame]:
         """Yield sequential frames across all flights in ``split``."""
         for flight in self.iter_flights(split, allow_test=allow_test):
             yield from flight.frames
