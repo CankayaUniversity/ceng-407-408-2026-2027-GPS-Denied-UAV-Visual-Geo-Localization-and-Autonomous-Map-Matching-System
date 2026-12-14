@@ -1,8 +1,14 @@
 """GeoTIFF reading, reprojected to UTM so that errors are measured in metres."""
+
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 
-def load_utm_map(path: str):
+if TYPE_CHECKING:
+    import numpy as np
+
+
+def load_utm_map(path: str) -> tuple[np.ndarray, tuple[float, ...], int]:
     """Return (rgb array HxWx3, affine tuple, EPSG code).
 
     The whole map is read into memory; very large maps need windowed reads.

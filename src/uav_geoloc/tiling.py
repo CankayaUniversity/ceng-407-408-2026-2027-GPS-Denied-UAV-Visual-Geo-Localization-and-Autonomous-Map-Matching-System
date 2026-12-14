@@ -1,4 +1,5 @@
 """Reference map tiling (Stage 1 of the methodology)."""
+
 from __future__ import annotations
 
 import math
@@ -28,8 +29,9 @@ def _offsets(length: int, size: int, stride: int) -> list[int]:
     return offsets
 
 
-def make_tiles(width: int, height: int, tile_size: int,
-               transform: tuple[float, ...], overlap: float = 0.5) -> list[Tile]:
+def make_tiles(
+    width: int, height: int, tile_size: int, transform: tuple[float, ...], overlap: float = 0.5
+) -> list[Tile]:
     """Split a map into square tiles.
 
     transform is (a, b, c, d, e, f) in a projected, metric CRS:
@@ -45,6 +47,5 @@ def make_tiles(width: int, height: int, tile_size: int,
     for row in _offsets(height, tile_size, stride):
         for col in _offsets(width, tile_size, stride):
             cc, cr = col + tile_size / 2, row + tile_size / 2
-            tiles.append(Tile(col, row, tile_size,
-                              a * cc + b * cr + c, d * cc + e * cr + f))
+            tiles.append(Tile(col, row, tile_size, a * cc + b * cr + c, d * cc + e * cr + f))
     return tiles

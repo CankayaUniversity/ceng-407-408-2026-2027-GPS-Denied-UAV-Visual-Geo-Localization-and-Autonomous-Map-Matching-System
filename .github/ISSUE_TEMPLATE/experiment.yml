@@ -1,0 +1,49 @@
+name: Experiment
+description: An experiment, ablation or evaluation run (Group A / Group B, baseline comparison)
+title: "exp(<area>): "
+labels: ["type:experiment", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thresholds and calibration come from **validation regions only**. Test regions are not used
+        during development; a final test-set run must be stated explicitly and approved by the team.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question / hypothesis
+      description: What this experiment answers (link H1/H2/H3 or objective number if relevant).
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Independent variables and levels, fixed config, dataset and split (dev/val/test), seeds.
+    validations:
+      required: true
+  - type: textarea
+    id: metrics
+    attributes:
+      label: Metrics and success criteria
+      description: Dependent variables and statistical test. Fix these before looking at results.
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Tasks
+      value: |
+        - [ ] Add a config file under `configs/`
+        - [ ] Run and log results with the commit hash
+        - [ ] Post the results table/plots in the PR
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options: [data, map-tiling, retrieval, matching, pose, confidence, comms-sim, evaluation, gcs-ui, infra]
+    validations:
+      required: true

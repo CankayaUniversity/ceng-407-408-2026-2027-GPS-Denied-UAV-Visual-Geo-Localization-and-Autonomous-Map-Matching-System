@@ -1,0 +1,31 @@
+[
+  { "name": "type:feature",    "color": "1d76db", "description": "New functionality" },
+  { "name": "type:bug",        "color": "d73a4a", "description": "Something is broken" },
+  { "name": "type:experiment", "color": "5319e7", "description": "Experiment, ablation or evaluation run" },
+  { "name": "type:docs",       "color": "0075ca", "description": "Documentation only" },
+  { "name": "type:refactor",   "color": "c5def5", "description": "Code restructuring, no behavior change" },
+  { "name": "type:test",       "color": "bfd4f2", "description": "Tests only" },
+  { "name": "type:chore",      "color": "ededed", "description": "Maintenance, dependencies, tooling" },
+  { "name": "type:ci",         "color": "fef2c0", "description": "CI/CD and GitHub workflows" },
+
+  { "name": "area:data",       "color": "0e8a16", "description": "Datasets, loaders, splits (dev/val/test regions)" },
+  { "name": "area:map-tiling", "color": "0e8a16", "description": "Stage 1: reference map tiling, UTM, geotransforms" },
+  { "name": "area:retrieval",  "color": "0e8a16", "description": "Stages 1-2: DINOv2 features, aggregation, FAISS, search radius" },
+  { "name": "area:matching",   "color": "0e8a16", "description": "Stage 3: SuperPoint+LightGlue / LoFTR re-ranking" },
+  { "name": "area:pose",       "color": "0e8a16", "description": "Stage 4: RoMa dense matching, 4-DoF pose" },
+  { "name": "area:confidence", "color": "0e8a16", "description": "Stage 5: confidence, rejection, calibration, conformal" },
+  { "name": "area:comms-sim",  "color": "0e8a16", "description": "RF link simulation: interval, SNR/AWGN, packet loss, outages" },
+  { "name": "area:evaluation", "color": "0e8a16", "description": "Metrics, statistical tests, baseline comparison" },
+  { "name": "area:gcs-ui",     "color": "0e8a16", "description": "Web-based ground control station interface" },
+  { "name": "area:infra",      "color": "0e8a16", "description": "Project setup, packaging, CI, tooling" },
+
+  { "name": "priority:p0",     "color": "b60205", "description": "Blocking other work; do first" },
+  { "name": "priority:p1",     "color": "fbca04", "description": "Normal priority" },
+  { "name": "priority:p2",     "color": "c2e0c6", "description": "Nice to have" },
+
+  { "name": "status:needs-triage", "color": "e4e669", "description": "Labels/scope not yet confirmed" },
+  { "name": "status:claimed",      "color": "006b75", "description": "Someone is working on it (/claim)" },
+  { "name": "status:blocked",      "color": "000000", "description": "Waiting on another issue or decision" },
+
+  { "name": "duplicate",       "color": "cfd3d7", "description": "Already tracked elsewhere" }
+]
