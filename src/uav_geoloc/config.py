@@ -71,6 +71,9 @@ class RetrievalConfig:
     image_size: int = 224
     batch_size: int = 16
     descriptors: tuple[str, ...] = ("cls", "gem")
+    vlad_clusters: int = 32
+    vlad_dim: int = 256
+    vlad_model_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,11 +121,15 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
     if not isinstance(ret_raw, dict):
         raise ValueError("Config 'retrieval' section must be a mapping")
     descriptors = tuple(str(d) for d in ret_raw.get("descriptors", ("cls", "gem")))
+    vlad_model_raw = ret_raw.get("vlad_model_path")
     retrieval = RetrievalConfig(
         model_name=str(ret_raw.get("model_name", "dinov2_vits14")),
         image_size=int(ret_raw.get("image_size", 224)),
         batch_size=int(ret_raw.get("batch_size", 16)),
         descriptors=descriptors,
+        vlad_clusters=int(ret_raw.get("vlad_clusters", 32)),
+        vlad_dim=int(ret_raw.get("vlad_dim", 256)),
+        vlad_model_path=str(vlad_model_raw) if vlad_model_raw is not None else None,
     )
 
     conds_raw = raw.get("conditions", [{"name": "ideal"}])
