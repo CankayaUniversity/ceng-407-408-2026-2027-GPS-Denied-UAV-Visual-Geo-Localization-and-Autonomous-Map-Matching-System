@@ -16,7 +16,9 @@ retrieval:
   model_name: dinov2_vits14
   image_size: 224
   batch_size: 16
-  descriptors: [cls, gem]
+  descriptors: [cls, gem, vlad]
+  vlad_clusters: 32
+  vlad_dim: 256
 
 conditions:
   - name: ideal

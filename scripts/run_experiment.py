@@ -20,7 +20,7 @@ from uav_geoloc.config import (
     resolve_paths,
 )
 from uav_geoloc.datasets import DatasetScene, load_dataset
-from uav_geoloc.features import DinoV2Extractor
+from uav_geoloc.features import DinoV2Extractor, VladPCA
 from uav_geoloc.synthetic import align_north
 
 ExtractorFn = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
@@ -110,15 +110,48 @@ def run_experiment(
     run_name: str | None = None,
 ) -> Path:
     """Load dataset, run retrieval evaluation, and write results.json to artifacts_dir."""
+    needs_vlad = "vlad" in cfg.retrieval.descriptors
+    if (
+        needs_vlad
+        and extractor is None
+        and cfg.retrieval.vlad_model_path is None
+        and cfg.dataset.split != "dev"
+    ):
+        raise ValueError(
+            f"Cannot fit a fresh VLAD vocabulary on split={cfg.dataset.split!r}; "
+            "fit on 'dev' first and set retrieval.vlad_model_path"
+        )
+
     scene = load_dataset(cfg.dataset, data_dir=data_dir, seed=cfg.seed)
-    ext: ExtractorFn = (
-        extractor
-        if extractor is not None
-        else DinoV2Extractor(
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    out_dir = artifacts_dir / (run_name or f"{cfg.name}_{timestamp}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if extractor is not None:
+        ext: ExtractorFn = extractor
+    else:
+        vlad_model: VladPCA | None = None
+        if needs_vlad and cfg.retrieval.vlad_model_path is not None:
+            vlad_model = VladPCA.load(Path(cfg.retrieval.vlad_model_path))
+        dino = DinoV2Extractor(
             model_name=cfg.retrieval.model_name,
             image_size=cfg.retrieval.image_size,
+            vlad=vlad_model,
         )
-    )
+        if needs_vlad and dino.vlad is None:
+            tile_crops = [
+                scene.map_image[t.row : t.row + t.size, t.col : t.col + t.size] for t in scene.tiles
+            ]
+            fitted = dino.fit_vlad(
+                tile_crops,
+                num_clusters=cfg.retrieval.vlad_clusters,
+                out_dim=cfg.retrieval.vlad_dim,
+                batch_size=cfg.retrieval.batch_size,
+                seed=cfg.seed,
+            )
+            fitted.save(out_dir / "vlad_pca.npz")
+        ext = dino
+
     metrics = evaluate_scene(
         scene=scene,
         extractor=ext,
@@ -128,9 +161,6 @@ def run_experiment(
         seed=cfg.seed,
     )
 
-    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    out_dir = artifacts_dir / (run_name or f"{cfg.name}_{timestamp}")
-    out_dir.mkdir(parents=True, exist_ok=True)
     results_path = out_dir / "results.json"
 
     payload = {
