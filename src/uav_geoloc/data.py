@@ -1,0 +1,672 @@
+"""Unified flight dataset loader and geographically disjoint split management.
+
+Implements WP1 (Issue #13) for daytime nadir RGB UAV-satellite datasets
+starting with UAV-VisLoc, with strict geographic disjointness validation
+across ``dev``, ``val``, and ``test`` splits and an explicit opt-in guard
+(``allow_test=True``) to prevent accidental test-region leakage.
+"""
+
+from __future__ import annotations
+
+import csv
+import math
+import warnings
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+import numpy as np
+import yaml
+
+from uav_geoloc.tiling import ground_footprint_m
+
+VALID_SPLITS: tuple[str, ...] = ("dev", "val", "test")
+DEFAULT_SPLITS: tuple[str, ...] = ("dev", "val")
+ALLOWED_MODALITY = "daytime_nadir_rgb"
+VALID_TERRAINS: frozenset[str] = frozenset(
+    {"urban", "rural", "agricultural", "forest", "suburban", "water", "mixed"}
+)
+
+
+class TestSplitAccessError(PermissionError):
+    """Raised when attempting to access the test split without ``allow_test=True``."""
+
+
+class SplitOverlapError(ValueError):
+    """Raised when regions across splits overlap spatially or duplicate region IDs."""
+
+
+def normalize_heading_deg(heading_deg: float) -> float:
+    """Normalize a clockwise-from-north heading angle into ``[0.0, 360.0)``."""
+    if not math.isfinite(heading_deg):
+        raise ValueError(f"heading_deg must be finite, got {heading_deg!r}")
+    normalized = float(heading_deg) % 360.0
+    return 0.0 if normalized == 360.0 else normalized
+
+
+def utm_epsg_from_lonlat(lon: float, lat: float) -> int:
+    """Return the WGS84 UTM EPSG code (326xx north / 327xx south) for ``(lon, lat)``."""
+    if not -180.0 <= lon <= 180.0:
+        raise ValueError(f"Longitude must be in [-180, 180], got {lon!r}")
+    if not -90.0 <= lat <= 90.0:
+        raise ValueError(f"Latitude must be in [-90, 90], got {lat!r}")
+    zone = min(60, max(1, int((lon + 180.0) // 6) + 1))
+    return (32600 if lat >= 0.0 else 32700) + zone
+
+
+def latlon_to_utm(lat: float, lon: float, epsg: int | None = None) -> tuple[float, float, int]:
+    """Project WGS84 ``(lat, lon)`` in degrees into metric UTM ``(easting, northing, epsg)``."""
+    from rasterio.warp import transform as warp_transform
+
+    target_epsg = epsg if epsg is not None else utm_epsg_from_lonlat(lon, lat)
+    xs, ys = warp_transform("EPSG:4326", f"EPSG:{target_epsg}", [float(lon)], [float(lat)])
+    return float(xs[0]), float(ys[0]), target_epsg
+
+
+def read_rgb_image(path: Path) -> np.ndarray:
+    """Read an RGB image file (PNG, JPEG, GeoTIFF) as an ``HxWx3 uint8`` array."""
+    import rasterio
+    from rasterio.errors import NotGeoreferencedWarning
+
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Frame image not found: {path}. "
+            "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
+        )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        with rasterio.open(path) as src:
+            if src.count < 3:
+                raise ValueError(f"Expected an RGB image with >=3 bands, got {src.count}: {path}")
+            data = src.read([1, 2, 3])
+    image = np.moveaxis(data, 0, -1)
+    if image.dtype != np.uint8:
+        image = np.clip(np.rint(image), 0, 255).astype(np.uint8)
+    return np.ascontiguousarray(image)
+
+
+@dataclass(frozen=True)
+class CameraMetadata:
+    """Camera intrinsics and acquisition scope metadata for a flight."""
+
+    model: str
+    fov_deg: float
+    modality: str = ALLOWED_MODALITY
+    image_width: int | None = None
+    image_height: int | None = None
+
+    def __post_init__(self) -> None:
+        if not self.model.strip():
+            raise ValueError("Camera model must be a non-empty string")
+        if not 0.0 < self.fov_deg < 180.0:
+            raise ValueError(f"Camera fov_deg must be within (0, 180), got {self.fov_deg!r}")
+        if self.modality != ALLOWED_MODALITY:
+            raise ValueError(
+                f"Unsupported camera modality {self.modality!r}; "
+                f"project scope allows only {ALLOWED_MODALITY!r}"
+            )
+        if self.image_width is not None and self.image_width <= 0:
+            raise ValueError(f"image_width must be positive, got {self.image_width!r}")
+        if self.image_height is not None and self.image_height <= 0:
+            raise ValueError(f"image_height must be positive, got {self.image_height!r}")
+
+
+@dataclass(frozen=True)
+class GeoBounds:
+    """WGS84 geographic bounding box in decimal degrees."""
+
+    west: float
+    south: float
+    east: float
+    north: float
+
+    def __post_init__(self) -> None:
+        if not -180.0 <= self.west < self.east <= 180.0:
+            raise ValueError(
+                f"Invalid longitude bounds: west={self.west!r}, east={self.east!r} "
+                "(expected -180 <= west < east <= 180)"
+            )
+        if not -90.0 <= self.south < self.north <= 90.0:
+            raise ValueError(
+                f"Invalid latitude bounds: south={self.south!r}, north={self.north!r} "
+                "(expected -90 <= south < north <= 90)"
+            )
+
+    @property
+    def center_lonlat(self) -> tuple[float, float]:
+        """Return ``(center_lon, center_lat)`` in decimal degrees."""
+        return (self.west + self.east) / 2.0, (self.south + self.north) / 2.0
+
+    def overlaps(self, other: GeoBounds) -> bool:
+        """Return True if two geographic boxes intersect or touch on a boundary."""
+        return not (
+            self.east < other.west
+            or other.east < self.west
+            or self.north < other.south
+            or other.north < self.south
+        )
+
+    def contains_point(self, lon: float, lat: float) -> bool:
+        """Return True if ``(lon, lat)`` falls inside or on the boundary of this box."""
+        return self.west <= lon <= self.east and self.south <= lat <= self.north
+
+
+@dataclass(frozen=True)
+class FlightFrame:
+    """Single sequential UAV frame with ground-truth UTM pose and metadata."""
+
+    frame_id: str
+    flight_id: str
+    sequence_index: int
+    image_path: Path
+    x: float
+    y: float
+    epsg: int
+    heading_deg: float
+    altitude_m: float
+    camera: CameraMetadata
+    terrain: str
+    timestamp_s: float | None = None
+    split: str = "dev"
+    region_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.frame_id.strip():
+            raise ValueError("frame_id must be a non-empty string")
+        if not self.flight_id.strip():
+            raise ValueError("flight_id must be a non-empty string")
+        if self.sequence_index < 0:
+            raise ValueError(f"sequence_index must be >= 0, got {self.sequence_index!r}")
+        if not (math.isfinite(self.x) and math.isfinite(self.y)):
+            raise ValueError(f"UTM coordinates must be finite, got ({self.x!r}, {self.y!r})")
+        if self.epsg <= 0:
+            raise ValueError(f"epsg must be positive, got {self.epsg!r}")
+        object.__setattr__(self, "heading_deg", normalize_heading_deg(self.heading_deg))
+        if not (math.isfinite(self.altitude_m) and self.altitude_m > 0.0):
+            raise ValueError(f"altitude_m must be positive, got {self.altitude_m!r}")
+        if self.terrain not in VALID_TERRAINS:
+            supported = ", ".join(sorted(VALID_TERRAINS))
+            raise ValueError(f"Invalid terrain {self.terrain!r}; expected one of: {supported}")
+        if self.split not in VALID_SPLITS:
+            raise ValueError(f"split must be one of {VALID_SPLITS}, got {self.split!r}")
+
+    @property
+    def footprint_m(self) -> float:
+        """Ground width in metres seen by the nadir camera at this frame's altitude."""
+        return ground_footprint_m(self.altitude_m, self.camera.fov_deg)
+
+    def load_image(self) -> np.ndarray:
+        """Read and return this frame's RGB image array (``HxWx3 uint8``)."""
+        return read_rgb_image(self.image_path)
+
+
+@dataclass(frozen=True)
+class RegionSplit:
+    """Single geographically bounded dataset region assigned to a split."""
+
+    region_id: str
+    split: str
+    terrain: str
+    bounds: GeoBounds
+    camera: CameraMetadata
+    flight_dir: str
+    metadata_csv: str
+    satellite_map: str
+    epsg: int | None = None
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.region_id.strip():
+            raise ValueError("region_id must be a non-empty string")
+        if self.split not in VALID_SPLITS:
+            raise ValueError(f"split must be one of {VALID_SPLITS}, got {self.split!r}")
+        if self.terrain not in VALID_TERRAINS:
+            supported = ", ".join(sorted(VALID_TERRAINS))
+            raise ValueError(f"Invalid terrain {self.terrain!r}; expected one of: {supported}")
+        if self.epsg is not None and self.epsg <= 0:
+            raise ValueError(f"epsg must be positive, got {self.epsg!r}")
+
+    @property
+    def resolved_epsg(self) -> int:
+        """Return explicit EPSG or infer UTM EPSG from the region's geographic centre."""
+        if self.epsg is not None:
+            return self.epsg
+        lon, lat = self.bounds.center_lonlat
+        return utm_epsg_from_lonlat(lon, lat)
+
+
+@dataclass(frozen=True)
+class FlightSequence:
+    """Ordered sequence of nadir UAV frames belonging to one flight/region."""
+
+    flight_id: str
+    region_id: str
+    split: str
+    terrain: str
+    epsg: int
+    frames: tuple[FlightFrame, ...]
+    satellite_map_path: Path
+
+    def __post_init__(self) -> None:
+        if not self.frames:
+            raise ValueError(f"Flight {self.flight_id!r} must contain at least one frame")
+        if self.split not in VALID_SPLITS:
+            raise ValueError(f"split must be one of {VALID_SPLITS}, got {self.split!r}")
+
+        prev_idx = -1
+        prev_ts: float | None = None
+        for frame in self.frames:
+            if frame.flight_id != self.flight_id:
+                raise ValueError(
+                    f"Frame {frame.frame_id!r} has flight_id {frame.flight_id!r}, "
+                    f"expected {self.flight_id!r}"
+                )
+            if frame.split != self.split:
+                raise ValueError(
+                    f"Frame {frame.frame_id!r} has split {frame.split!r}, expected {self.split!r}"
+                )
+            if frame.epsg != self.epsg:
+                raise ValueError(
+                    f"Frame {frame.frame_id!r} has epsg {frame.epsg}, expected {self.epsg}"
+                )
+            if frame.sequence_index <= prev_idx:
+                raise ValueError(
+                    f"Frames in flight {self.flight_id!r} must have strictly increasing "
+                    f"sequence_index (got {frame.sequence_index} after {prev_idx})"
+                )
+            prev_idx = frame.sequence_index
+            if frame.timestamp_s is not None:
+                if prev_ts is not None and frame.timestamp_s < prev_ts:
+                    raise ValueError(
+                        f"Frames in flight {self.flight_id!r} must have non-decreasing "
+                        f"timestamps (got {frame.timestamp_s} after {prev_ts})"
+                    )
+                prev_ts = frame.timestamp_s
+
+
+def validate_disjoint_splits(regions: Sequence[RegionSplit]) -> None:
+    """Verify unique region IDs and zero spatial overlap across ``dev``/``val``/``test``."""
+    if not regions:
+        raise ValueError("Split manifest must contain at least one region")
+
+    seen_ids: set[str] = set()
+    for region in regions:
+        if region.region_id in seen_ids:
+            raise SplitOverlapError(f"Duplicate region_id in split manifest: {region.region_id!r}")
+        seen_ids.add(region.region_id)
+
+    for i, first in enumerate(regions):
+        for second in regions[i + 1 :]:
+            if first.split != second.split and first.bounds.overlaps(second.bounds):
+                raise SplitOverlapError(
+                    f"Geographic overlap between region {first.region_id!r} ({first.split}) "
+                    f"and region {second.region_id!r} ({second.split})"
+                )
+
+
+def _check_split_access(split: str, *, allow_test: bool) -> None:
+    if split not in VALID_SPLITS:
+        raise ValueError(f"split must be one of {VALID_SPLITS}, got {split!r}")
+    if split == "test" and not allow_test:
+        raise TestSplitAccessError(
+            "Access to the 'test' split is blocked by default to prevent test-region leakage. "
+            "Pass allow_test=True explicitly when running final test evaluation."
+        )
+
+
+@dataclass(frozen=True)
+class SplitManifest:
+    """Versioned geographic split manifest for a UAV-satellite dataset."""
+
+    dataset_name: str
+    version: str
+    regions: tuple[RegionSplit, ...]
+
+    def __post_init__(self) -> None:
+        if not self.dataset_name.strip():
+            raise ValueError("dataset_name must be a non-empty string")
+        validate_disjoint_splits(self.regions)
+
+    def available_splits(self, *, allow_test: bool = False) -> tuple[str, ...]:
+        """Return splits present in the manifest (hiding ``test`` unless ``allow_test=True``)."""
+        present = {r.split for r in self.regions}
+        allowed = VALID_SPLITS if allow_test else DEFAULT_SPLITS
+        return tuple(s for s in allowed if s in present)
+
+    def regions_for_split(self, split: str, *, allow_test: bool = False) -> tuple[RegionSplit, ...]:
+        """Return all regions belonging to ``split``, guarding ``test`` access by default."""
+        _check_split_access(split, allow_test=allow_test)
+        return tuple(r for r in self.regions if r.split == split)
+
+
+def load_split_manifest(path: Path) -> SplitManifest:
+    """Load and validate a geographically disjoint split manifest from YAML."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Split manifest not found: {path}")
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Split manifest must be a YAML mapping: {path}")
+
+    dataset_name = str(raw.get("dataset", "")).strip()
+    version = str(raw.get("version", "1")).strip()
+    raw_regions = raw.get("regions")
+    if not isinstance(raw_regions, list) or not raw_regions:
+        raise ValueError(f"Split manifest must define a non-empty 'regions' list: {path}")
+
+    regions: list[RegionSplit] = []
+    for entry in raw_regions:
+        if not isinstance(entry, dict):
+            raise ValueError("Each region entry in split manifest must be a mapping")
+        bounds_raw = entry.get("bounds")
+        camera_raw = entry.get("camera")
+        if not isinstance(bounds_raw, dict):
+            raise ValueError(f"Region {entry.get('id')!r} is missing a 'bounds' mapping")
+        if not isinstance(camera_raw, dict):
+            raise ValueError(f"Region {entry.get('id')!r} is missing a 'camera' mapping")
+
+        bounds = GeoBounds(
+            west=float(bounds_raw["west"]),
+            south=float(bounds_raw["south"]),
+            east=float(bounds_raw["east"]),
+            north=float(bounds_raw["north"]),
+        )
+        camera = CameraMetadata(
+            model=str(camera_raw["model"]),
+            fov_deg=float(camera_raw["fov_deg"]),
+            modality=str(camera_raw.get("modality", ALLOWED_MODALITY)),
+            image_width=(
+                int(camera_raw["image_width"])
+                if camera_raw.get("image_width") is not None
+                else None
+            ),
+            image_height=(
+                int(camera_raw["image_height"])
+                if camera_raw.get("image_height") is not None
+                else None
+            ),
+        )
+        regions.append(
+            RegionSplit(
+                region_id=str(entry["id"]),
+                split=str(entry["split"]),
+                terrain=str(entry["terrain"]),
+                bounds=bounds,
+                camera=camera,
+                flight_dir=str(entry["flight_dir"]),
+                metadata_csv=str(entry["metadata_csv"]),
+                satellite_map=str(entry["satellite_map"]),
+                epsg=int(entry["epsg"]) if entry.get("epsg") is not None else None,
+                description=str(entry.get("description", "")),
+            )
+        )
+
+    return SplitManifest(dataset_name=dataset_name, version=version, regions=tuple(regions))
+
+
+def _first_present(row: dict[str, str], candidates: tuple[str, ...]) -> str | None:
+    for key in candidates:
+        value = row.get(key)
+        if value is not None and value.strip() != "":
+            return value.strip()
+    return None
+
+
+def _parse_timestamp_s(raw_value: str | None) -> float | None:
+    if raw_value is None:
+        return None
+    try:
+        return float(raw_value)
+    except ValueError:
+        pass
+    normalized = raw_value.replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(normalized).timestamp()
+    except ValueError:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S", "%Y%m%d_%H%M%S"):
+            try:
+                return datetime.strptime(raw_value, fmt).timestamp()
+            except ValueError:
+                continue
+    raise ValueError(f"Unable to parse timestamp value {raw_value!r}")
+
+
+def parse_uav_visloc_csv(
+    csv_path: Path,
+    region: RegionSplit,
+    dataset_root: Path,
+    *,
+    verify_files: bool = True,
+) -> list[FlightFrame]:
+    """Parse a UAV-VisLoc flight metadata CSV into sequential ``FlightFrame`` objects.
+
+    Supports both official UAV-VisLoc columns (``filename, date, lat, lon, height, Phi1``)
+    and canonical UTM columns (``filename, timestamp_s, x/easting, y/northing, altitude_m,
+    heading_deg``).
+    """
+    if not csv_path.is_file():
+        raise FileNotFoundError(
+            f"UAV-VisLoc metadata CSV not found: {csv_path}. "
+            "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
+        )
+
+    flight_id = f"{region.region_id}_flight"
+    region_epsg = region.resolved_epsg
+    frames: list[FlightFrame] = []
+
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None:
+            raise ValueError(f"Empty metadata CSV with no header: {csv_path}")
+
+        for row_num, raw_row in enumerate(reader):
+            row = {k.strip(): (v or "") for k, v in raw_row.items() if k is not None}
+            filename = _first_present(row, ("filename", "image", "image_name"))
+            if filename is None:
+                raise ValueError(f"Row {row_num} in {csv_path} is missing a 'filename' column")
+
+            frame_id = _first_present(row, ("frame_id",)) or Path(filename).stem
+            seq_raw = _first_present(row, ("sequence_index", "seq_idx", "index"))
+            sequence_index = int(seq_raw) if seq_raw is not None else row_num
+
+            alt_raw = _first_present(row, ("altitude_m", "height", "rel_alt", "altitude"))
+            if alt_raw is None:
+                raise ValueError(f"Row {row_num} in {csv_path} is missing altitude/height")
+            altitude_m = float(alt_raw)
+
+            heading_raw = _first_present(row, ("heading_deg", "yaw", "Phi1", "phi1", "heading"))
+            if heading_raw is None:
+                raise ValueError(f"Row {row_num} in {csv_path} is missing heading/Phi1")
+            heading_deg = float(heading_raw)
+
+            x_raw = _first_present(row, ("x", "easting", "utm_x"))
+            y_raw = _first_present(row, ("y", "northing", "utm_y"))
+            if x_raw is not None and y_raw is not None:
+                x, y = float(x_raw), float(y_raw)
+                epsg_raw = _first_present(row, ("epsg",))
+                epsg = int(epsg_raw) if epsg_raw is not None else region_epsg
+            else:
+                lat_raw = _first_present(row, ("lat", "latitude"))
+                lon_raw = _first_present(row, ("lon", "longitude", "lng"))
+                if lat_raw is None or lon_raw is None:
+                    raise ValueError(
+                        f"Row {row_num} in {csv_path} must provide either (x, y) or (lat, lon)"
+                    )
+                x, y, epsg = latlon_to_utm(float(lat_raw), float(lon_raw), epsg=region_epsg)
+
+            timestamp_raw = _first_present(row, ("timestamp_s", "timestamp", "date"))
+            timestamp_s = _parse_timestamp_s(timestamp_raw)
+            image_path = dataset_root / region.flight_dir / filename
+            if verify_files and not image_path.is_file():
+                raise FileNotFoundError(
+                    f"UAV-VisLoc frame image not found: {image_path}. "
+                    "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
+                )
+
+            frames.append(
+                FlightFrame(
+                    frame_id=frame_id,
+                    flight_id=flight_id,
+                    sequence_index=sequence_index,
+                    image_path=image_path,
+                    x=x,
+                    y=y,
+                    epsg=epsg,
+                    heading_deg=heading_deg,
+                    altitude_m=altitude_m,
+                    camera=region.camera,
+                    terrain=region.terrain,
+                    timestamp_s=timestamp_s,
+                    split=region.split,
+                    region_id=region.region_id,
+                )
+            )
+
+    if not frames:
+        raise ValueError(f"Metadata CSV contains no frame rows: {csv_path}")
+    return frames
+
+
+class FlightDataset(Protocol):
+    """Common interface for sequential flight datasets (UAV-VisLoc, SatLoc, etc.)."""
+
+    @property
+    def manifest(self) -> SplitManifest: ...
+
+    def available_splits(self, *, allow_test: bool = False) -> tuple[str, ...]: ...
+
+    def iter_flights(
+        self, split: str = "dev", *, allow_test: bool = False
+    ) -> Iterator[FlightSequence]: ...
+
+    def iter_frames(
+        self, split: str = "dev", *, allow_test: bool = False
+    ) -> Iterator[FlightFrame]: ...
+
+
+class UAVVisLocDataset:
+    """Sequential flight dataset loader for UAV-VisLoc with disjoint split guards."""
+
+    def __init__(
+        self,
+        data_dir: Path,
+        manifest: SplitManifest,
+        *,
+        verify_files: bool = True,
+    ) -> None:
+        self._data_dir = Path(data_dir)
+        self._manifest = manifest
+        self._verify_files = verify_files
+
+    @classmethod
+    def from_manifest_path(
+        cls,
+        data_dir: Path,
+        manifest_path: Path,
+        *,
+        verify_files: bool = True,
+    ) -> UAVVisLocDataset:
+        """Create a loader from a YAML split manifest on disk."""
+        return cls(
+            data_dir=data_dir,
+            manifest=load_split_manifest(manifest_path),
+            verify_files=verify_files,
+        )
+
+    @property
+    def data_dir(self) -> Path:
+        return self._data_dir
+
+    @property
+    def manifest(self) -> SplitManifest:
+        return self._manifest
+
+    def available_splits(self, *, allow_test: bool = False) -> tuple[str, ...]:
+        """Return exposed splits; ``test`` is hidden unless ``allow_test=True``."""
+        return self._manifest.available_splits(allow_test=allow_test)
+
+    def list_regions(
+        self, split: str = "dev", *, allow_test: bool = False
+    ) -> tuple[RegionSplit, ...]:
+        """Return regions assigned to ``split``."""
+        return self._manifest.regions_for_split(split, allow_test=allow_test)
+
+    def load_flight(self, region: RegionSplit, *, allow_test: bool = False) -> FlightSequence:
+        """Load one region's sequential flight metadata and validate ordering."""
+        _check_split_access(region.split, allow_test=allow_test)
+        csv_path = self._data_dir / region.metadata_csv
+        satellite_path = self._data_dir / region.satellite_map
+        frames = parse_uav_visloc_csv(
+            csv_path,
+            region,
+            self._data_dir,
+            verify_files=self._verify_files,
+        )
+        return FlightSequence(
+            flight_id=frames[0].flight_id,
+            region_id=region.region_id,
+            split=region.split,
+            terrain=region.terrain,
+            epsg=frames[0].epsg,
+            frames=tuple(frames),
+            satellite_map_path=satellite_path,
+        )
+
+    def iter_flights(
+        self, split: str = "dev", *, allow_test: bool = False
+    ) -> Iterator[FlightSequence]:
+        """Yield sequential flights for every region in ``split``."""
+        for region in self.list_regions(split, allow_test=allow_test):
+            yield self.load_flight(region, allow_test=allow_test)
+
+    def iter_frames(
+        self, split: str = "dev", *, allow_test: bool = False
+    ) -> Iterator[FlightFrame]:
+        """Yield sequential frames across all flights in ``split``."""
+        for flight in self.iter_flights(split, allow_test=allow_test):
+            yield from flight.frames
+
+
+def summarize_manifest(manifest: SplitManifest, *, allow_test: bool = False) -> dict[str, Any]:
+    """Return a JSON-serializable summary of region counts and terrains per exposed split."""
+    summary: dict[str, Any] = {
+        "dataset": manifest.dataset_name,
+        "version": manifest.version,
+        "splits": {},
+    }
+    for split in manifest.available_splits(allow_test=allow_test):
+        regions = manifest.regions_for_split(split, allow_test=allow_test)
+        summary["splits"][split] = {
+            "num_regions": len(regions),
+            "region_ids": [r.region_id for r in regions],
+            "terrains": sorted({r.terrain for r in regions}),
+        }
+    return summary
+
+
+__all__ = [
+    "ALLOWED_MODALITY",
+    "DEFAULT_SPLITS",
+    "VALID_SPLITS",
+    "VALID_TERRAINS",
+    "CameraMetadata",
+    "FlightDataset",
+    "FlightFrame",
+    "FlightSequence",
+    "GeoBounds",
+    "RegionSplit",
+    "SplitManifest",
+    "SplitOverlapError",
+    "TestSplitAccessError",
+    "UAVVisLocDataset",
+    "latlon_to_utm",
+    "load_split_manifest",
+    "normalize_heading_deg",
+    "parse_uav_visloc_csv",
+    "read_rgb_image",
+    "summarize_manifest",
+    "utm_epsg_from_lonlat",
+    "validate_disjoint_splits",
+]
