@@ -1,37 +1,103 @@
-"""Live PyTorch retrieval engine and experiment artifact loader for the GCS web UI."""
+"""Live retrieval engine, FAISS caching, full pipeline execution, and artifact loader."""
 
 from __future__ import annotations
 
 import json
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from uav_geoloc.comms_sim import apply_awgn, simulate_packet_drops
+from uav_geoloc.confidence import (
+    REJECTION_MESSAGE,
+    ConfidenceSignals,
+    compute_confidence_score,
+)
 from uav_geoloc.datasets.swissimage import render_georeferenced_frame
-from uav_geoloc.features import DinoV2Extractor, l2_normalize
+from uav_geoloc.features import DinoV2Extractor, VladPCA, l2_normalize
 from uav_geoloc.gcs_ui.schema import (
     LocalizationPayload,
     LocalizationStatus,
     MapMetadataPayload,
+    PerturbationStepPayload,
     TileCandidatePayload,
     encode_png_data_url,
 )
 from uav_geoloc.maps import load_utm_map
-from uav_geoloc.synthetic import align_north, make_world
+from uav_geoloc.matching import (
+    LocalMatcher,
+    LocalMatchResult,
+    LoFTRMatcher,
+    SuperPointLightGlueMatcher,
+    rerank_candidates,
+)
+from uav_geoloc.perturbations import (
+    apply_gaussian_blur,
+    apply_motion_blur,
+    apply_tilt_perturbation,
+    motion_blur_length_px,
+    validate_tilt_angle,
+)
+from uav_geoloc.pose import (
+    CandidateTile,
+    DenseMatcher,
+    DenseMatchResult,
+    PoseEstimate,
+    RoMaMatcher,
+    estimate_pose_from_candidates,
+)
+from uav_geoloc.retrieval import TileRetriever, expand_radius, preprocess_query
+from uav_geoloc.synthetic import make_world
 from uav_geoloc.tiling import Tile, ground_footprint_m, make_tiles
 
 ExtractorFn = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
 
+VALID_DESCRIPTORS: tuple[str, ...] = ("cls", "gem", "vlad")
+VALID_STAGE3_MATCHERS: tuple[str, ...] = ("none", "stub", "superpoint_lightglue", "loftr")
+VALID_STAGE4_POSES: tuple[str, ...] = ("none", "stub", "roma")
 
-def make_offline_stub_extractor(dim: int = 32) -> ExtractorFn:
+
+def _extract_grid_patches(image: np.ndarray, grid: int = 4) -> np.ndarray:
+    """Compute lightweight deterministic ``(grid*grid, 6)`` RGB patch stats for offline stubs."""
+    arr = image.astype(np.float64) / 255.0
+    h, w = arr.shape[:2]
+    gh, gw = max(1, h // grid), max(1, w // grid)
+    patches: list[list[float]] = []
+    for r in range(grid):
+        for c in range(grid):
+            patch = arr[r * gh : (r + 1) * gh, c * gw : (c + 1) * gw]
+            if patch.size == 0:
+                patches.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            else:
+                means = patch.mean(axis=(0, 1))
+                stds = patch.std(axis=(0, 1))
+                patches.append(
+                    [
+                        float(means[0]),
+                        float(means[1]),
+                        float(means[2]),
+                        float(stds[0]),
+                        float(stds[1]),
+                        float(stds[2]),
+                    ]
+                )
+    return np.asarray(patches, dtype=np.float64)
+
+
+def make_offline_stub_extractor(
+    dim: int = 32,
+    *,
+    vlad: VladPCA | None = None,
+) -> ExtractorFn:
     """Fast deterministic RGB-grid descriptor stub for offline tests and UI demos."""
 
     def _extract(images: list[np.ndarray]) -> dict[str, np.ndarray]:
         vecs: list[np.ndarray] = []
+        patch_list: list[np.ndarray] = []
         for img in images:
             arr = img.astype(np.float64) / 255.0
             h, w = arr.shape[:2]
@@ -49,10 +115,36 @@ def make_offline_stub_extractor(dim: int = 32) -> ExtractorFn:
             if len(vec) < dim:
                 vec = np.pad(vec, (0, dim - len(vec)))
             vecs.append(vec)
+            if vlad is not None:
+                patch_list.append(_extract_grid_patches(img, grid=4))
         mat = l2_normalize(np.stack(vecs, axis=0))
-        return {"cls": mat, "gem": mat}
+        out: dict[str, np.ndarray] = {"cls": mat, "gem": mat}
+        if vlad is not None and patch_list:
+            out["vlad"] = vlad(np.stack(patch_list, axis=0))
+        return out
 
     return _extract
+
+
+def _fit_stub_vlad(
+    crops: list[np.ndarray],
+    *,
+    split: str,
+    seed: int = 0,
+    num_clusters: int = 4,
+    out_dim: int = 16,
+) -> VladPCA:
+    """Fit a deterministic offline ``VladPCA`` model strictly on ``dev`` tile crops."""
+    if split != "dev":
+        raise ValueError(
+            f"VLAD+PCA must be fitted on 'dev' split only to prevent leakage; got split={split!r}"
+        )
+    patches = np.stack([_extract_grid_patches(img, grid=4) for img in crops], axis=0)
+    total_patches = patches.shape[0] * patches.shape[1]
+    k = min(num_clusters, max(1, total_patches))
+    vlad_dim = k * patches.shape[2]
+    proj_dim = min(out_dim, vlad_dim)
+    return VladPCA.fit(patches, num_clusters=k, out_dim=proj_dim, seed=seed)
 
 
 def _describe_batched(
@@ -62,6 +154,120 @@ def _describe_batched(
 ) -> dict[str, np.ndarray]:
     parts = [extractor(images[i : i + batch_size]) for i in range(0, len(images), batch_size)]
     return {key: np.concatenate([p[key] for p in parts], axis=0) for key in parts[0]}
+
+
+def _resize_nn(image: np.ndarray, out_h: int, out_w: int) -> np.ndarray:
+    h, w = image.shape[:2]
+    row_idx = np.linspace(0, h - 1, out_h).astype(int)
+    col_idx = np.linspace(0, w - 1, out_w).astype(int)
+    return image[np.ix_(row_idx, col_idx)]
+
+
+class _OfflineStubLocalMatcher:
+    """Deterministic pixel-correlation stub implementing ``LocalMatcher`` for UI demos."""
+
+    def match(self, query_rgb: np.ndarray, tile_rgb: np.ndarray) -> LocalMatchResult:
+        h_q, w_q = query_rgb.shape[:2]
+        h_t, w_t = tile_rgb.shape[:2]
+        tile_resized = _resize_nn(tile_rgb, h_q, w_q).astype(np.float64)
+        query_f = query_rgb.astype(np.float64)
+
+        grid = 6
+        q_pts: list[list[float]] = []
+        t_pts: list[list[float]] = []
+        scores: list[float] = []
+        step_y = h_q / (grid + 1)
+        step_x = w_q / (grid + 1)
+        half = max(2, min(h_q, w_q) // 16)
+
+        for r in range(1, grid + 1):
+            for c in range(1, grid + 1):
+                cy = round(r * step_y)
+                cx = round(c * step_x)
+                y0, y1 = max(0, cy - half), min(h_q, cy + half)
+                x0, x1 = max(0, cx - half), min(w_q, cx + half)
+                diff = float(np.mean(np.abs(query_f[y0:y1, x0:x1] - tile_resized[y0:y1, x0:x1])))
+                score = float(np.clip(1.0 - diff / 128.0, 0.0, 1.0))
+                if score >= 0.35:
+                    q_pts.append([float(cx), float(cy)])
+                    t_pts.append([cx * (w_t / max(w_q, 1)), cy * (h_t / max(h_q, 1))])
+                    scores.append(score)
+
+        if not q_pts:
+            return LocalMatchResult(
+                query_pts=np.empty((0, 2), dtype=np.float64),
+                tile_pts=np.empty((0, 2), dtype=np.float64),
+                scores=np.empty((0,), dtype=np.float64),
+            )
+        return LocalMatchResult(
+            query_pts=np.asarray(q_pts, dtype=np.float64),
+            tile_pts=np.asarray(t_pts, dtype=np.float64),
+            scores=np.asarray(scores, dtype=np.float64),
+        )
+
+
+class _OfflineStubDenseMatcher:
+    """Deterministic similarity-grid stub implementing ``DenseMatcher`` for UI demos."""
+
+    def match(self, query_rgb: np.ndarray, tile_rgb: np.ndarray) -> DenseMatchResult:
+        h_q, w_q = query_rgb.shape[:2]
+        h_t, w_t = tile_rgb.shape[:2]
+        tile_resized = _resize_nn(tile_rgb, h_q, w_q).astype(np.float64)
+        query_f = query_rgb.astype(np.float64)
+
+        grid = 5
+        q_pts: list[list[float]] = []
+        t_pts: list[list[float]] = []
+        certs: list[float] = []
+        step_y = h_q / (grid + 1)
+        step_x = w_q / (grid + 1)
+        half = max(2, min(h_q, w_q) // 16)
+
+        for r in range(1, grid + 1):
+            for c in range(1, grid + 1):
+                cy = round(r * step_y)
+                cx = round(c * step_x)
+                y0, y1 = max(0, cy - half), min(h_q, cy + half)
+                x0, x1 = max(0, cx - half), min(w_q, cx + half)
+                diff = float(np.mean(np.abs(query_f[y0:y1, x0:x1] - tile_resized[y0:y1, x0:x1])))
+                cert = float(np.clip(1.0 - diff / 128.0, 0.05, 0.99))
+                q_pts.append([float(cx), float(cy)])
+                t_pts.append([cx * (w_t / max(w_q, 1)), cy * (h_t / max(h_q, 1))])
+                certs.append(cert)
+
+        return DenseMatchResult(
+            query_pts=np.asarray(q_pts, dtype=np.float64),
+            tile_pts=np.asarray(t_pts, dtype=np.float64),
+            certainties=np.asarray(certs, dtype=np.float64),
+        )
+
+
+def _validate_blur_params(
+    *,
+    defocus_blur_sigma: float,
+    motion_blur_px: float,
+    motion_blur_angle_deg: float,
+    speed_mps: float,
+    exposure_s: float,
+) -> None:
+    for name, val in (
+        ("defocus_blur_sigma", defocus_blur_sigma),
+        ("motion_blur_px", motion_blur_px),
+        ("speed_mps", speed_mps),
+        ("exposure_s", exposure_s),
+    ):
+        fval = float(val)
+        if not math.isfinite(fval) or fval < 0.0:
+            raise ValueError(f"{name} must be finite and non-negative, got {val!r}")
+    if not math.isfinite(float(motion_blur_angle_deg)):
+        raise ValueError(f"motion_blur_angle_deg must be finite, got {motion_blur_angle_deg!r}")
+    has_px = motion_blur_px > 0.0
+    has_speed = speed_mps > 0.0
+    has_exposure = exposure_s > 0.0
+    if has_px and (has_speed or has_exposure):
+        raise ValueError("Specify either motion_blur_px or (speed_mps, exposure_s), not both")
+    if has_speed != has_exposure:
+        raise ValueError("Both speed_mps and exposure_s must be positive for physical motion blur")
 
 
 def load_experiment_artifacts(artifacts_dir: Path | None) -> list[dict[str, Any]]:
@@ -89,8 +295,60 @@ def load_experiment_artifacts(artifacts_dir: Path | None) -> list[dict[str, Any]
     return runs
 
 
+def _prepare_descriptors_and_extractor(
+    crops: list[np.ndarray],
+    *,
+    requested_descriptors: Sequence[str] | None,
+    extractor: ExtractorFn | None,
+    model_name: str,
+    batch_size: int,
+    split: str,
+    seed: int,
+    vlad_model_path: Path | None,
+) -> tuple[dict[str, np.ndarray], ExtractorFn, str]:
+    req = tuple(requested_descriptors) if requested_descriptors is not None else ("cls", "gem")
+    if not req:
+        raise ValueError("descriptors must be non-empty")
+    for name in req:
+        if name not in VALID_DESCRIPTORS:
+            raise ValueError(f"Unknown descriptor {name!r}; expected one of {VALID_DESCRIPTORS}")
+    wants_vlad = "vlad" in req
+
+    if extractor is None:
+        vlad_obj: VladPCA | Path | None = vlad_model_path
+        dino = DinoV2Extractor(model_name=model_name, vlad=vlad_obj)
+        if wants_vlad and dino.vlad is None:
+            if split != "dev":
+                raise ValueError(
+                    "VLAD+PCA must be fitted on 'dev' split only to prevent leakage; "
+                    f"got split={split!r}"
+                )
+            dino.fit_vlad(crops, batch_size=batch_size, seed=seed)
+        raw_desc = _describe_batched(dino, crops, batch_size=batch_size)
+        return (
+            {k: raw_desc[k] for k in req if k in raw_desc},
+            dino,
+            model_name,
+        )
+
+    raw_desc = _describe_batched(extractor, crops, batch_size=batch_size)
+    if wants_vlad and "vlad" not in raw_desc:
+        if vlad_model_path is not None:
+            vlad_model = VladPCA.load(vlad_model_path)
+        else:
+            vlad_model = _fit_stub_vlad(crops, split=split, seed=seed)
+        # Re-build stub extractor wired with the fitted VladPCA so queries share it.
+        extractor = make_offline_stub_extractor(vlad=vlad_model)
+        raw_desc = _describe_batched(extractor, crops, batch_size=batch_size)
+
+    filtered = {k: raw_desc[k] for k in req if k in raw_desc}
+    if not filtered:
+        filtered = raw_desc
+    return filtered, extractor, "stub-offline"
+
+
 class GCSSceneEngine:
-    """In-memory map, indexed tile descriptors, and live single-query localization engine."""
+    """In-memory map, FAISS-indexed tile descriptors, and live single-query localization engine."""
 
     def __init__(
         self,
@@ -108,6 +366,9 @@ class GCSSceneEngine:
         extractor: ExtractorFn,
         artifacts_dir: Path | None = None,
         map_preview_max_side: int = 1000,
+        split: str = "dev",
+        source_id: str = "synthetic",
+        retriever: TileRetriever | None = None,
     ) -> None:
         if not tiles:
             raise ValueError("tiles must be non-empty")
@@ -115,6 +376,8 @@ class GCSSceneEngine:
             raise ValueError("tile_descriptors must contain at least one descriptor key")
 
         self.name = name
+        self.source_id = source_id
+        self.split = split
         self.map_image = np.ascontiguousarray(map_image, dtype=np.uint8)
         self.transform = transform
         self.epsg = epsg
@@ -130,6 +393,12 @@ class GCSSceneEngine:
         self.extractor = extractor
         self.artifacts_dir = artifacts_dir
         self._query_counter = 0
+
+        self.retriever: TileRetriever = (
+            retriever
+            if retriever is not None
+            else TileRetriever.from_descriptors(self.tile_descriptors, self.tiles, normalize=True)
+        )
 
         self.map_metadata = MapMetadataPayload(
             name=name,
@@ -155,6 +424,8 @@ class GCSSceneEngine:
         fov_deg: float = 70.0,
         extractor: ExtractorFn | None = None,
         artifacts_dir: Path | None = None,
+        split: str = "dev",
+        source_id: str = "swissimage",
     ) -> GCSSceneEngine:
         """Load a real GeoTIFF map and pre-extracted ``.npz`` tile descriptors."""
         image, raw_transform, epsg = load_utm_map(str(map_path))
@@ -166,21 +437,21 @@ class GCSSceneEngine:
             float(raw_transform[4]),
             float(raw_transform[5]),
         )
-        npz = np.load(features_path)
-        xy = np.asarray(npz["xy"], dtype=np.float64)
-        windows = np.asarray(npz["pixel_window"], dtype=int)
-        tiles = [
-            Tile(col=int(col), row=int(row), size=int(size), x=float(x), y=float(y))
-            for (col, row, size), (x, y) in zip(windows, xy, strict=True)
-        ]
-        descriptors: dict[str, np.ndarray] = {}
-        for key in ("cls", "gem", "vlad"):
-            if key in npz.files:
-                descriptors[key] = np.asarray(npz[key], dtype=np.float64)
+        with np.load(features_path, allow_pickle=False) as npz:
+            xy = np.asarray(npz["xy"], dtype=np.float64)
+            windows = np.asarray(npz["pixel_window"], dtype=int)
+            tiles = [
+                Tile(col=int(col), row=int(row), size=int(size), x=float(x), y=float(y))
+                for (col, row, size), (x, y) in zip(windows, xy, strict=True)
+            ]
+            descriptors: dict[str, np.ndarray] = {}
+            for key in VALID_DESCRIPTORS:
+                if key in npz.files:
+                    descriptors[key] = np.asarray(npz[key], dtype=np.float64)
+            model_name = str(npz["model"].item()) if "model" in npz.files else "dinov2_vits14"
         if not descriptors:
             raise ValueError(f"No descriptor arrays ('cls'/'gem'/'vlad') found in {features_path}")
 
-        model_name = str(npz["model"].item()) if "model" in npz.files else "dinov2_vits14"
         metres_per_pixel = abs(transform[0])
         median_tile_px = float(np.median(windows[:, 2]))
         footprint_m = median_tile_px * metres_per_pixel
@@ -200,6 +471,70 @@ class GCSSceneEngine:
             model_name=model_name,
             extractor=ext,
             artifacts_dir=artifacts_dir,
+            split=split,
+            source_id=source_id,
+        )
+
+    @classmethod
+    def from_geotiff(
+        cls,
+        map_path: Path,
+        *,
+        altitude_m: float = 80.0,
+        fov_deg: float = 70.0,
+        tile_overlap: float = 0.5,
+        descriptors: Sequence[str] | None = None,
+        model_name: str = "dinov2_vits14",
+        extractor: ExtractorFn | None = None,
+        batch_size: int = 16,
+        seed: int = 0,
+        vlad_model_path: Path | None = None,
+        artifacts_dir: Path | None = None,
+        split: str = "dev",
+        source_id: str = "custom_geotiff",
+    ) -> GCSSceneEngine:
+        """Load a UTM GeoTIFF, tile it, and build FAISS descriptor indexes on the fly."""
+        image, raw_transform, epsg = load_utm_map(str(map_path))
+        transform = (
+            float(raw_transform[0]),
+            float(raw_transform[1]),
+            float(raw_transform[2]),
+            float(raw_transform[3]),
+            float(raw_transform[4]),
+            float(raw_transform[5]),
+        )
+        metres_per_pixel = abs(transform[0])
+        footprint_m = ground_footprint_m(altitude_m, fov_deg)
+        tile_size = round(footprint_m / metres_per_pixel)
+        height, width = image.shape[:2]
+        tiles = make_tiles(width, height, tile_size, transform, overlap=tile_overlap)
+        crops = [image[t.row : t.row + t.size, t.col : t.col + t.size] for t in tiles]
+
+        desc_map, active_ext, active_model = _prepare_descriptors_and_extractor(
+            crops,
+            requested_descriptors=descriptors,
+            extractor=extractor,
+            model_name=model_name,
+            batch_size=batch_size,
+            split=split,
+            seed=seed,
+            vlad_model_path=vlad_model_path,
+        )
+        return cls(
+            name=map_path.stem,
+            map_image=image,
+            transform=transform,
+            epsg=int(epsg),
+            tiles=tiles,
+            tile_descriptors=desc_map,
+            footprint_m=footprint_m,
+            altitude_m=altitude_m,
+            fov_deg=fov_deg,
+            model_name=active_model,
+            extractor=active_ext,
+            artifacts_dir=artifacts_dir,
+            split=split,
+            source_id=source_id,
         )
 
     @classmethod
@@ -213,10 +548,14 @@ class GCSSceneEngine:
         seed: int = 0,
         model_name: str = "dinov2_vits14",
         extractor: ExtractorFn | None = None,
+        descriptors: Sequence[str] | None = None,
+        vlad_model_path: Path | None = None,
+        split: str = "dev",
+        source_id: str = "synthetic",
         batch_size: int = 16,
         artifacts_dir: Path | None = None,
     ) -> GCSSceneEngine:
-        """Build a synthetic north-up map scene and index its tiles."""
+        """Build a synthetic north-up map scene and index its tiles with FAISS."""
         world = make_world(map_size, seed=seed)
         transform = (resolution_m, 0.0, 0.0, 0.0, -resolution_m, 0.0)
         footprint_m = ground_footprint_m(altitude_m, fov_deg)
@@ -224,21 +563,31 @@ class GCSSceneEngine:
         tiles = make_tiles(map_size, map_size, tile_size, transform, overlap=0.5)
         crops = [world[t.row : t.row + t.size, t.col : t.col + t.size] for t in tiles]
 
-        ext = extractor if extractor is not None else DinoV2Extractor(model_name=model_name)
-        descriptors = _describe_batched(ext, crops, batch_size=batch_size)
+        desc_map, active_ext, active_model = _prepare_descriptors_and_extractor(
+            crops,
+            requested_descriptors=descriptors,
+            extractor=extractor,
+            model_name=model_name,
+            batch_size=batch_size,
+            split=split,
+            seed=seed,
+            vlad_model_path=vlad_model_path,
+        )
         return cls(
             name=f"synthetic_{map_size}px_seed{seed}",
             map_image=world,
             transform=transform,
             epsg=None,
             tiles=tiles,
-            tile_descriptors=descriptors,
+            tile_descriptors=desc_map,
             footprint_m=footprint_m,
             altitude_m=altitude_m,
             fov_deg=fov_deg,
-            model_name=model_name if extractor is None else "stub-offline",
-            extractor=ext,
+            model_name=active_model,
+            extractor=active_ext,
             artifacts_dir=artifacts_dir,
+            split=split,
+            source_id=source_id,
         )
 
     def _safe_bounds_px(self) -> tuple[float, float, float, float]:
@@ -265,13 +614,64 @@ class GCSSceneEngine:
         top_k: int = 3,
         confidence_threshold: float = 0.0,
         seed: int | None = None,
+        pitch_deg: float = 0.0,
+        roll_deg: float = 0.0,
+        defocus_blur_sigma: float = 0.0,
+        motion_blur_px: float = 0.0,
+        motion_blur_angle_deg: float = 0.0,
+        speed_mps: float = 0.0,
+        exposure_s: float = 0.0,
+        snr_db: float | None = None,
+        packet_loss_prob: float = 0.0,
+        frames_since_fix: int = 0,
+        transmission_interval_s: float = 0.0,
+        max_speed_mps: float = 0.0,
+        altitude_error_m: float = 0.0,
+        stage3_matcher: str = "none",
+        stage4_pose: str = "none",
+        include_perturbation_strip: bool = False,
+        local_matcher: LocalMatcher | None = None,
+        dense_matcher: DenseMatcher | None = None,
     ) -> LocalizationPayload:
-        """Render a nadir UAV query frame at a map location and localize it live."""
+        """Render a nadir UAV query frame and run Stages 1-5 localization live."""
         if descriptor not in self.tile_descriptors:
             available = ", ".join(self.tile_descriptors)
             raise ValueError(f"Unknown descriptor {descriptor!r}; available: {available}")
         if top_k < 1:
             raise ValueError("top_k must be at least 1")
+        if stage3_matcher not in VALID_STAGE3_MATCHERS:
+            raise ValueError(
+                f"Invalid stage3_matcher {stage3_matcher!r}; expected one of "
+                f"{VALID_STAGE3_MATCHERS}"
+            )
+        if stage4_pose not in VALID_STAGE4_POSES:
+            raise ValueError(
+                f"Invalid stage4_pose {stage4_pose!r}; expected one of {VALID_STAGE4_POSES}"
+            )
+        validate_tilt_angle(pitch_deg, "pitch_deg")
+        validate_tilt_angle(roll_deg, "roll_deg")
+        _validate_blur_params(
+            defocus_blur_sigma=defocus_blur_sigma,
+            motion_blur_px=motion_blur_px,
+            motion_blur_angle_deg=motion_blur_angle_deg,
+            speed_mps=speed_mps,
+            exposure_s=exposure_s,
+        )
+        if not (math.isfinite(packet_loss_prob) and 0.0 <= packet_loss_prob <= 1.0):
+            raise ValueError(f"packet_loss_prob must be within [0, 1], got {packet_loss_prob!r}")
+        if snr_db is not None and not math.isfinite(float(snr_db)):
+            raise ValueError(f"snr_db must be finite, got {snr_db!r}")
+        if not math.isfinite(float(altitude_error_m)):
+            raise ValueError(f"altitude_error_m must be finite, got {altitude_error_m!r}")
+
+        effective_search_radius_m: float | None = None
+        if search_radius_m is not None and search_radius_m > 0:
+            effective_search_radius_m = expand_radius(
+                search_radius_m,
+                frames_since_fix,
+                transmission_interval_s,
+                max_speed_mps,
+            )
 
         self._query_counter += 1
         rng = np.random.default_rng(self._query_counter if seed is None else seed)
@@ -293,6 +693,42 @@ class GCSSceneEngine:
         north = e * row + f
 
         t0 = time.perf_counter()
+
+        # Simulated RF packet loss before query reaches the GCS.
+        dropped = bool(simulate_packet_drops(1, packet_loss_prob, rng=rng)[0])
+        if dropped:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return LocalizationPayload(
+                query="",
+                north_aligned="",
+                top_k_tiles=(),
+                predicted_xy=None,
+                ground_truth_xy=(east, north),
+                prior_xy=None,
+                search_radius_m=search_radius_m,
+                effective_search_radius_m=effective_search_radius_m,
+                heading_deg=None,
+                ground_truth_heading_deg=true_heading,
+                altitude_m=self.altitude_m,
+                confidence=0.0,
+                error_radius_m=None,
+                horizontal_error_m=None,
+                elapsed_ms=elapsed_ms,
+                descriptor=descriptor,
+                status="no reliable position found",
+                packet_dropped=True,
+                perturbation_strip=None,
+                stage3=None,
+                stage4=None,
+                stage5={
+                    "accepted": False,
+                    "confidence_score": 0.0,
+                    "error_radius_m": None,
+                    "message": REJECTION_MESSAGE,
+                    "packet_dropped": True,
+                },
+            )
+
         raw_frame = render_georeferenced_frame(
             self.map_image,
             self.transform,
@@ -302,41 +738,201 @@ class GCSSceneEngine:
             self.footprint_m,
             size=224,
         )
-        degraded = raw_frame.astype(np.float64) * brightness_gain
+
+        # Geometric tilt and optical blur perturbations (before noise and north-alignment).
+        tilt_blur_u8 = apply_tilt_perturbation(
+            raw_frame,
+            pitch_deg=pitch_deg,
+            roll_deg=roll_deg,
+            fov_deg=self.fov_deg,
+        )
+        resolved_blur_px = (
+            float(motion_blur_px)
+            if motion_blur_px > 0.0
+            else (
+                motion_blur_length_px(
+                    speed_mps,
+                    exposure_s,
+                    self.footprint_m / raw_frame.shape[1],
+                )
+                if speed_mps > 0.0
+                else 0.0
+            )
+        )
+        if resolved_blur_px > 0.0:
+            tilt_blur_u8 = apply_motion_blur(
+                tilt_blur_u8,
+                resolved_blur_px,
+                angle_deg=motion_blur_angle_deg,
+            )
+        if defocus_blur_sigma > 0.0:
+            tilt_blur_u8 = apply_gaussian_blur(tilt_blur_u8, defocus_blur_sigma)
+
+        # Brightness gain, pixel noise, and RF-link AWGN.
+        degraded = tilt_blur_u8.astype(np.float64) * brightness_gain
         if noise_sigma > 0:
             degraded = degraded + rng.normal(0.0, noise_sigma, size=raw_frame.shape)
         query_u8 = np.clip(np.rint(degraded), 0, 255).astype(np.uint8)
+        if snr_db is not None:
+            query_u8 = apply_awgn(query_u8, float(snr_db), rng=rng)
 
+        # North-alignment and optional barometric altitude rescaling.
         sign = float(rng.choice([-1.0, 1.0])) if heading_error_deg != 0 else 1.0
         telemetry_heading = (true_heading + sign * abs(heading_error_deg)) % 360.0
-        aligned_u8 = align_north(query_u8, telemetry_heading)
+        if altitude_error_m != 0.0:
+            telemetry_alt = max(1.0, self.altitude_m + altitude_error_m)
+            aligned_u8 = preprocess_query(
+                query_u8,
+                telemetry_heading,
+                altitude_m=telemetry_alt,
+                fov_deg=self.fov_deg,
+                tile_resolution_m=abs(self.transform[0]),
+                output_size=query_u8.shape[0],
+            )
+        else:
+            aligned_u8 = preprocess_query(query_u8, telemetry_heading)
 
+        # Stage 2: FAISS IndexFlatIP retrieval with optional expanding search radius R.
         feats = self.extractor([aligned_u8])
         query_vec = np.asarray(feats[descriptor][0], dtype=np.float64)
-        index_mat = self.tile_descriptors[descriptor]
-        similarities = index_mat @ query_vec
 
         prior_xy: tuple[float, float] | None = None
-        if search_radius_m is not None and search_radius_m > 0:
+        if (
+            search_radius_m is not None
+            and search_radius_m > 0
+            and effective_search_radius_m is not None
+        ):
             angle = float(rng.uniform(0.0, 2.0 * math.pi))
             offset = (search_radius_m / 2.0) * math.sqrt(float(rng.random()))
             px = east + offset * math.cos(angle)
             py = north + offset * math.sin(angle)
             prior_xy = (px, py)
-            distances = np.hypot(self.tile_xy[:, 0] - px, self.tile_xy[:, 1] - py)
-            similarities = similarities.copy()
-            similarities[distances > search_radius_m] = -np.inf
 
         k = min(top_k, len(self.tiles))
-        order = np.argsort(-similarities)[:k]
-        valid_indices = [int(i) for i in order if np.isfinite(similarities[int(i)])]
+        matches = self.retriever.search(
+            descriptor,
+            query_vec,
+            k=k,
+            prior_xy=prior_xy,
+            search_radius_m=effective_search_radius_m,
+        )
+
+        # Build candidate tiles and crops once for optional Stages 3 and 4.
+        cand_tiles: list[CandidateTile] = []
+        cand_crops: dict[int, np.ndarray] = {}
+        for m in matches:
+            crop = self.map_image[
+                m.tile.row : m.tile.row + m.tile.size, m.tile.col : m.tile.col + m.tile.size
+            ]
+            cand_crops[m.tile_index] = crop
+            cand_tiles.append(
+                CandidateTile(
+                    tile=m.tile,
+                    image=crop,
+                    retrieval_score=float(m.score),
+                )
+            )
+
+        # Stage 3: optional local-matcher RANSAC re-ranking.
+        stage3_summary: dict[str, Any] | None = None
+        ranked_entries: list[tuple[int, float, int | None]] = [
+            (m.tile_index, float(m.score), None) for m in matches
+        ]
+        stage4_candidates: list[CandidateTile] = cand_tiles
+        tile_index_by_obj = {
+            id(ct.tile): m.tile_index for ct, m in zip(cand_tiles, matches, strict=True)
+        }
+
+        if stage3_matcher != "none" and cand_tiles:
+            active_local = (
+                local_matcher
+                if local_matcher is not None
+                else (
+                    _OfflineStubLocalMatcher()
+                    if stage3_matcher == "stub"
+                    else (
+                        SuperPointLightGlueMatcher()
+                        if stage3_matcher == "superpoint_lightglue"
+                        else LoFTRMatcher()
+                    )
+                )
+            )
+            reranked = rerank_candidates(
+                aligned_u8,
+                cand_tiles,
+                active_local,
+                top_k=len(cand_tiles),
+                seed=0 if seed is None else seed,
+            )
+            ranked_entries = [
+                (
+                    tile_index_by_obj[id(res.candidate.tile)],
+                    float(res.candidate.retrieval_score),
+                    int(res.inlier_count),
+                )
+                for res in reranked.ranked
+            ]
+            stage4_candidates = reranked.to_stage4_candidates(top_k=min(3, len(reranked.ranked)))
+            stage3_summary = {
+                "matcher": stage3_matcher,
+                "top2_inlier_margin": int(reranked.top2_inlier_margin),
+                "elapsed_ms": reranked.elapsed_s * 1000.0,
+                "candidates": [
+                    {
+                        "tile_index": tile_index_by_obj[id(res.candidate.tile)],
+                        "match_count": int(res.match_count),
+                        "inlier_count": int(res.inlier_count),
+                        "inlier_ratio": float(res.inlier_ratio),
+                        "mean_inlier_error_px": res.mean_inlier_error_px,
+                    }
+                    for res in reranked.ranked
+                ],
+            }
+
+        # Stage 4: optional dense matching + 4-DoF similarity pose estimation.
+        stage4_summary: dict[str, Any] | None = None
+        pose_estimate: PoseEstimate | None = None
+        if stage4_pose != "none" and stage4_candidates:
+            active_dense = (
+                dense_matcher
+                if dense_matcher is not None
+                else (_OfflineStubDenseMatcher() if stage4_pose == "stub" else RoMaMatcher())
+            )
+            pose_estimate = estimate_pose_from_candidates(
+                aligned_u8,
+                stage4_candidates,
+                self.transform,
+                self.fov_deg,
+                active_dense,
+                top_k=min(3, len(stage4_candidates)),
+                prior_heading_deg=telemetry_heading,
+                seed=0 if seed is None else seed,
+            )
+            if pose_estimate is None:
+                stage4_summary = {"matcher": stage4_pose, "pose_found": False}
+            else:
+                stage4_summary = {
+                    "matcher": stage4_pose,
+                    "pose_found": True,
+                    "x": float(pose_estimate.x),
+                    "y": float(pose_estimate.y),
+                    "heading_deg": float(pose_estimate.heading_deg),
+                    "altitude_m": float(pose_estimate.altitude_m),
+                    "footprint_m": float(pose_estimate.footprint_m),
+                    "match_count": int(pose_estimate.match_count),
+                    "inlier_count": int(pose_estimate.inlier_count),
+                    "inlier_ratio": float(pose_estimate.inlier_ratio),
+                    "top2_margin": int(pose_estimate.top2_margin),
+                    "mean_inlier_error_px": float(pose_estimate.mean_inlier_error_px),
+                    "elapsed_ms": pose_estimate.elapsed_s * 1000.0,
+                }
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         top_tiles: list[TileCandidatePayload] = []
-        for rank_idx, tile_idx in enumerate(valid_indices, start=1):
+        for rank_idx, (tile_idx, score_val, inliers) in enumerate(ranked_entries, start=1):
             t = self.tiles[tile_idx]
-            crop = self.map_image[t.row : t.row + t.size, t.col : t.col + t.size]
+            crop = cand_crops[tile_idx]
             top_tiles.append(
                 TileCandidatePayload(
                     tile_index=tile_idx,
@@ -346,22 +942,47 @@ class GCSSceneEngine:
                     size=t.size,
                     x=t.x,
                     y=t.y,
-                    similarity=float(similarities[tile_idx]),
-                    inlier_count=None,
+                    similarity=score_val,
+                    inlier_count=inliers,
                     image_data_url=encode_png_data_url(crop, max_side=192),
                 )
+            )
+
+        query_url = encode_png_data_url(query_u8, max_side=224)
+        aligned_url = encode_png_data_url(aligned_u8, max_side=224)
+        strip: tuple[PerturbationStepPayload, ...] | None = None
+        if include_perturbation_strip:
+            strip = (
+                PerturbationStepPayload(
+                    label="Raw",
+                    image_data_url=encode_png_data_url(raw_frame, max_side=224),
+                ),
+                PerturbationStepPayload(
+                    label="Tilt/Blur",
+                    image_data_url=encode_png_data_url(tilt_blur_u8, max_side=224),
+                ),
+                PerturbationStepPayload(label="Noise/AWGN", image_data_url=query_url),
+                PerturbationStepPayload(
+                    label="North-Aligned & Scaled",
+                    image_data_url=aligned_url,
+                ),
+                PerturbationStepPayload(
+                    label="Top-1 Tile",
+                    image_data_url=top_tiles[0].image_data_url if top_tiles else "",
+                ),
             )
 
         if not top_tiles:
             status: LocalizationStatus = "no reliable position found"
             return LocalizationPayload(
-                query=encode_png_data_url(query_u8, max_side=224),
-                north_aligned=encode_png_data_url(aligned_u8, max_side=224),
+                query=query_url,
+                north_aligned=aligned_url,
                 top_k_tiles=(),
                 predicted_xy=None,
                 ground_truth_xy=(east, north),
                 prior_xy=prior_xy,
                 search_radius_m=search_radius_m,
+                effective_search_radius_m=effective_search_radius_m,
                 heading_deg=None,
                 ground_truth_heading_deg=true_heading,
                 altitude_m=self.altitude_m,
@@ -371,16 +992,41 @@ class GCSSceneEngine:
                 elapsed_ms=elapsed_ms,
                 descriptor=descriptor,
                 status=status,
+                packet_dropped=False,
+                perturbation_strip=strip,
+                stage3=stage3_summary,
+                stage4=stage4_summary,
+                stage5={
+                    "accepted": False,
+                    "confidence_score": 0.0,
+                    "error_radius_m": None,
+                    "message": REJECTION_MESSAGE,
+                    "match_count": 0,
+                    "inlier_ratio": 0.0,
+                    "top2_margin": 0.0,
+                },
             )
 
         top1 = top_tiles[0]
-        margin = (
-            (top1.similarity - top_tiles[1].similarity) if len(top_tiles) > 1 else top1.similarity
-        )
-        # Combine top-1 cosine similarity and top-2 margin into a bounded [0, 1] confidence proxy.
-        confidence = float(
-            np.clip(0.75 * max(top1.similarity, 0.0) + 0.25 * max(margin, 0.0), 0.0, 1.0)
-        )
+        if pose_estimate is not None:
+            signals = ConfidenceSignals.from_pose_estimate(pose_estimate)
+            confidence = compute_confidence_score(signals)
+            match_count_sig = signals.match_count
+            inlier_ratio_sig = signals.inlier_ratio
+            top2_margin_sig = float(signals.top2_margin)
+        else:
+            margin = (
+                (top1.similarity - top_tiles[1].similarity)
+                if len(top_tiles) > 1
+                else top1.similarity
+            )
+            # Retrieval-only bounded [0, 1] confidence proxy when Stage 4 is disabled.
+            confidence = float(
+                np.clip(0.75 * max(top1.similarity, 0.0) + 0.25 * max(margin, 0.0), 0.0, 1.0)
+            )
+            match_count_sig = 0
+            inlier_ratio_sig = 0.0
+            top2_margin_sig = float(max(margin, 0.0))
 
         if confidence < confidence_threshold:
             status = "no reliable position found"
@@ -388,31 +1034,54 @@ class GCSSceneEngine:
             horizontal_error_m: float | None = None
             error_radius_m: float | None = None
             est_heading: float | None = None
+            est_altitude_m: float | None = self.altitude_m
         else:
             status = "ok"
-            predicted_xy = (top1.x, top1.y)
-            horizontal_error_m = float(math.hypot(top1.x - east, top1.y - north))
+            if pose_estimate is not None:
+                predicted_xy = (float(pose_estimate.x), float(pose_estimate.y))
+                est_heading = float(pose_estimate.heading_deg)
+                est_altitude_m = float(pose_estimate.altitude_m)
+            else:
+                predicted_xy = (top1.x, top1.y)
+                est_heading = telemetry_heading
+                est_altitude_m = self.altitude_m
+            horizontal_error_m = float(math.hypot(predicted_xy[0] - east, predicted_xy[1] - north))
             # Stage 5 preview radius (will be replaced by validation-calibrated 90% curve).
             error_radius_m = float(self.footprint_m * (0.35 + 0.65 * (1.0 - confidence)))
-            est_heading = telemetry_heading
+
+        stage5_summary: dict[str, Any] = {
+            "accepted": status == "ok",
+            "confidence_score": confidence,
+            "error_radius_m": error_radius_m,
+            "message": "ok" if status == "ok" else REJECTION_MESSAGE,
+            "match_count": match_count_sig,
+            "inlier_ratio": inlier_ratio_sig,
+            "top2_margin": top2_margin_sig,
+        }
 
         return LocalizationPayload(
-            query=encode_png_data_url(query_u8, max_side=224),
-            north_aligned=encode_png_data_url(aligned_u8, max_side=224),
+            query=query_url,
+            north_aligned=aligned_url,
             top_k_tiles=tuple(top_tiles),
             predicted_xy=predicted_xy,
             ground_truth_xy=(east, north),
             prior_xy=prior_xy,
             search_radius_m=search_radius_m,
+            effective_search_radius_m=effective_search_radius_m,
             heading_deg=est_heading,
             ground_truth_heading_deg=true_heading,
-            altitude_m=self.altitude_m,
+            altitude_m=est_altitude_m,
             confidence=confidence,
             error_radius_m=error_radius_m,
             horizontal_error_m=horizontal_error_m,
             elapsed_ms=elapsed_ms,
             descriptor=descriptor,
             status=status,
+            packet_dropped=False,
+            perturbation_strip=strip,
+            stage3=stage3_summary,
+            stage4=stage4_summary,
+            stage5=stage5_summary,
         )
 
     def list_artifacts(self) -> list[dict[str, Any]]:
