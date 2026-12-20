@@ -327,6 +327,8 @@ def test_index_html_declares_inspector_controls_and_perturbation_strip() -> None
         "ctrl-stage3",
         "ctrl-stage4",
         "ctrl-thresh",
+        "ctrl-rotation-mode",
+        "ctrl-rotation-deg",
         "ctrl-heading-err",
         "ctrl-alt-err",
         "ctrl-pitch",
@@ -372,6 +374,7 @@ def test_index_html_declares_inspector_controls_and_perturbation_strip() -> None
         "stage3_matcher",
         "stage4_pose",
         "confidence_threshold",
+        "heading_deg",
         "heading_error_deg",
         "altitude_error_m",
         "pitch_deg",
@@ -485,7 +488,7 @@ def test_index_html_served_by_dispatch_request() -> None:
 def test_index_html_declares_toggleable_manipulation_cards() -> None:
     _html, parser = _parse_index()
     ids = set(parser.ids)
-    keys = ("heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms")
+    keys = ("rotation", "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms")
     required = {"manipulations-section", "manipulations-active-count"}
     for key in keys:
         required.add(f"card-{key}")
