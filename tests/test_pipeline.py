@@ -160,7 +160,8 @@ def test_cascaded_vs_dense_all_mode_and_exact_4dof_pose() -> None:
     assert res_c.y == pytest.approx(target.y, abs=1e-6)
     assert res_c.heading_deg == pytest.approx(0.0, abs=1e-6)
     assert res_c.altitude_m == pytest.approx(40.0, abs=1e-6)
-    assert res_c.error_radius_m is not None and res_c.error_radius_m > 0.0
+    assert res_c.error_radius_m is not None
+    assert res_c.error_radius_m > 0.0
     assert res_c.search_radius_m is None  # no prior -> full-map search
     assert res_c.num_dense_candidates == 2
     assert local_matcher.call_count == 8
