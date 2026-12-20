@@ -36,6 +36,14 @@ from uav_geoloc.pose import (
     extract_4dof_pose,
     fit_similarity_ransac,
 )
+from uav_geoloc.retrieval import (
+    FaissTileIndex,
+    RetrievalMatch,
+    TileRetriever,
+    compute_retrieval_recall,
+    expand_radius,
+    preprocess_query,
+)
 
 __version__ = "0.1.0"
 
@@ -52,23 +60,29 @@ __all__ = [
     "DenseMatchResult",
     "DenseMatcher",
     "DinoV2Extractor",
+    "FaissTileIndex",
     "OutageSample",
     "PoseEstimate",
+    "RetrievalMatch",
     "RoMaMatcher",
     "SimilarityTransform",
+    "TileRetriever",
     "VladPCA",
     "__version__",
     "calibrate_error_radius",
     "calibrate_outage_speed_coeff",
     "compute_confidence_score",
     "compute_outage_radius",
+    "compute_retrieval_recall",
     "estimate_pose_from_candidates",
+    "expand_radius",
     "extract_4dof_pose",
     "fit_kmeans",
     "fit_similarity_ransac",
     "gem_pool",
     "l2_normalize",
     "predict_error_radius",
+    "preprocess_query",
     "split_conformal_quantile",
     "vlad_encode",
 ]

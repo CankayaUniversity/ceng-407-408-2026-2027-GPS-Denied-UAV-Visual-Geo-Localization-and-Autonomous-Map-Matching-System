@@ -35,3 +35,7 @@ uv run python scripts/export_gcs_static.py --output web
 ```
 
 Connect the GitHub repository to Vercel (or run `vercel --prod`) and Vercel will serve `web/` directly.
+
+## GPU Experiments (Google Colab MCP)
+
+To run GPU experiments on a private Google Colab runtime via MCP without reinstalling Colab's CUDA PyTorch or committing credentials/datasets, see [docs/colab-mcp.md](docs/colab-mcp.md) and `scripts/colab_run.py`.
