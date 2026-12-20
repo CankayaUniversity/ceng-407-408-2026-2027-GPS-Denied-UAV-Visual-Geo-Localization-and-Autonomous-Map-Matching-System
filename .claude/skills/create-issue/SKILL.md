@@ -56,8 +56,8 @@ Every issue gets **exactly one `type:`**, **at least one `area:`**, and **exactl
 | `priority:p0` | blocks other work, do first |
 | `priority:p1` | normal (default) |
 | `priority:p2` | nice to have |
-| `status:blocked` | waiting on another issue or decision (say which in the body) |
 
+There is **no** `status:blocked` label. Track dependencies with GitHub's native blocked-by links (step 6).
 Don't add `status:claimed` yourself. The `/claim` command manages it. Leave `status:needs-triage` off if
 you're confident the labels and scope are right; add it if they aren't.
 
@@ -82,7 +82,7 @@ These match the issue forms in `.github/ISSUE_TEMPLATE/`.
 <area(s)>
 
 ### Notes / references
-<parent issue, blocked by #N, proposal section, papers, links>
+<parent issue, related issues, proposal section, papers, links; dependencies go in step 6, not here>
 ```
 
 **Bug**
@@ -115,7 +115,8 @@ Writing good tasks:
 - Each task is a concrete, checkable step (an action plus its output), not "work on X".
 - Include the tests explicitly. Geometry and statistics code needs exact-value unit tests.
 - Name the files or modules you expect to touch when you know them.
-- Mark dependencies with `Blocked by #N` in Notes and add `status:blocked`.
+- Record dependencies with GitHub's native blocked-by link (step 6). Don't use a label or a plain-text
+  "Blocked by #N" note as the source of truth.
 
 ## 6. Create it
 ```sh
@@ -129,6 +130,17 @@ Sub-issue of a parent (GitHub needs the child's internal id, not its number):
 child_id=$(gh api repos/{owner}/{repo}/issues/<child-number> --jq .id)
 gh api -X POST repos/{owner}/{repo}/issues/<parent-number>/sub_issues -F sub_issue_id="$child_id"
 ```
+
+Dependencies: if this issue waits on another **open** issue, link it with GitHub's native "blocked by"
+relationship (needs the blocker's internal id, not its number). Skip blockers that are already closed.
+```sh
+blocker_id=$(gh api repos/{owner}/{repo}/issues/<blocker-number> --jq .id)
+gh api -X POST repos/{owner}/{repo}/issues/<blocked-number>/dependencies/blocked_by -F issue_id="$blocker_id"
+# verify
+gh api repos/{owner}/{repo}/issues/<blocked-number>/dependencies/blocked_by --jq '.[].number'
+```
+GitHub then shows the issue as blocked and clears it when the blocker closes. If a dependency changes,
+update the link (`DELETE .../dependencies/blocked_by/<blocker-id>`) instead of editing text.
 
 ## 7. After creating
 - Report the issue URL.
