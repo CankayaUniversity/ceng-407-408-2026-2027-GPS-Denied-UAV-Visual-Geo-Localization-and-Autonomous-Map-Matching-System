@@ -37,7 +37,12 @@ from uav_geoloc.matching import (
 )
 from uav_geoloc.perturbations import (
     MAX_TILT_DEG,
+    apply_gaussian_blur,
+    apply_motion_blur,
     apply_tilt_perturbation,
+    gaussian_kernel_1d,
+    motion_blur_kernel,
+    motion_blur_length_px,
     tilt_homography,
 )
 from uav_geoloc.pose import (
@@ -93,6 +98,8 @@ __all__ = [
     "TileRetriever",
     "VladPCA",
     "__version__",
+    "apply_gaussian_blur",
+    "apply_motion_blur",
     "apply_tilt_perturbation",
     "calibrate_error_radius",
     "calibrate_outage_speed_coeff",
@@ -104,8 +111,11 @@ __all__ = [
     "extract_4dof_pose",
     "fit_kmeans",
     "fit_similarity_ransac",
+    "gaussian_kernel_1d",
     "gem_pool",
     "l2_normalize",
+    "motion_blur_kernel",
+    "motion_blur_length_px",
     "predict_error_radius",
     "preprocess_query",
     "rerank_candidates",

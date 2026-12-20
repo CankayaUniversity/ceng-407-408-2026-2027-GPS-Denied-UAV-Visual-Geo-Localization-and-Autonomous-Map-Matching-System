@@ -1,4 +1,4 @@
-"""Query-frame perturbations for robustness evaluation (small-angle nadir tilt jitter).
+"""Query-frame perturbations for robustness evaluation (tilt jitter, defocus and motion blur).
 
 Oblique camera viewpoints remain out of scope; tilt angles are bounded to small
 gimbal/attitude perturbations around nadir (``|angle| <= MAX_TILT_DEG``).
@@ -117,3 +117,153 @@ def apply_tilt_perturbation(
     else:
         fill_val = np.asarray(fill, dtype=np.float64)
     return sample(frame, cols, rows, fill=fill_val)
+
+
+def _validate_rgb_frame(frame: np.ndarray) -> None:
+    if frame.ndim != 3 or frame.shape[2] != 3:
+        raise ValueError(f"frame must have shape (H, W, 3), got {frame.shape}")
+    height, width = frame.shape[:2]
+    if height <= 0 or width <= 0:
+        raise ValueError(f"frame dimensions must be positive, got {(height, width)}")
+
+
+def _validate_finite(value: float, name: str) -> float:
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite, got {value}")
+    return out
+
+
+def _validate_non_negative(value: float, name: str) -> float:
+    out = _validate_finite(value, name)
+    if out < 0.0:
+        raise ValueError(f"{name} must be finite and non-negative, got {value}")
+    return out
+
+
+def _validate_positive(value: float, name: str) -> float:
+    out = _validate_finite(value, name)
+    if out <= 0.0:
+        raise ValueError(f"{name} must be finite and positive, got {value}")
+    return out
+
+
+def motion_blur_length_px(speed_mps: float, exposure_s: float, query_mpp: float) -> float:
+    """Compute linear motion-blur streak length in pixels.
+
+    Returns ``speed_mps * exposure_s / query_mpp`` after validating finite
+    non-negative ``speed_mps`` and ``exposure_s`` and finite positive ``query_mpp``.
+    """
+    speed = _validate_non_negative(speed_mps, "speed_mps")
+    exposure = _validate_non_negative(exposure_s, "exposure_s")
+    mpp = _validate_positive(query_mpp, "query_mpp")
+    return speed * exposure / mpp
+
+
+def gaussian_kernel_1d(sigma: float) -> np.ndarray:
+    """Return a normalized 1D isotropic Gaussian kernel with radius ``max(1, ceil(3*sigma))``."""
+    s = _validate_positive(sigma, "sigma")
+    radius = max(1, math.ceil(3.0 * s))
+    offsets = np.arange(-radius, radius + 1, dtype=np.float64)
+    weights = np.exp(-0.5 * (offsets / s) ** 2)
+    return weights / weights.sum()
+
+
+def apply_gaussian_blur(frame: np.ndarray, sigma: float) -> np.ndarray:
+    """Apply isotropic Gaussian defocus blur to an ``(H, W, 3)`` ``uint8`` frame.
+
+    Returns an exact ``uint8`` copy when ``sigma == 0.0``. Uses separable 1D
+    convolution with edge padding so constant images are preserved bit-for-bit.
+    """
+    _validate_rgb_frame(frame)
+    s = _validate_non_negative(sigma, "sigma")
+    if s == 0.0:
+        return np.array(frame, dtype=np.uint8, copy=True)
+
+    kernel = gaussian_kernel_1d(s)
+    radius = kernel.size // 2
+    img = frame.astype(np.float64)
+
+    padded_x = np.pad(img, ((0, 0), (radius, radius), (0, 0)), mode="edge")
+    win_x = np.lib.stride_tricks.sliding_window_view(padded_x, kernel.size, axis=1)
+    horiz = np.einsum("hwck,k->hwc", win_x, kernel)
+
+    padded_y = np.pad(horiz, ((radius, radius), (0, 0), (0, 0)), mode="edge")
+    win_y = np.lib.stride_tricks.sliding_window_view(padded_y, kernel.size, axis=0)
+    blurred = np.einsum("hwck,k->hwc", win_y, kernel)
+    return np.clip(np.rint(blurred), 0, 255).astype(np.uint8)
+
+
+def motion_blur_kernel(length_px: float, angle_deg: float = 0.0) -> np.ndarray:
+    """Return a normalized odd ``(size, size)`` linear motion-blur kernel.
+
+    Integrates a unit-density line segment ``t in [-length_px / 2, +length_px / 2]``
+    analytically against unit pixel cells via Liang-Barsky clipping:
+
+    - ``angle_deg = 0.0`` is camera forward / along-track (vertical ``row`` axis:
+      ``dx = sin(angle)``, ``dy = -cos(angle)``).
+    - ``angle_deg = 90.0`` is cross-track (horizontal ``col`` axis).
+    """
+    length = _validate_positive(length_px, "length_px")
+    angle = _validate_finite(angle_deg, "angle_deg")
+
+    rad = math.radians(angle)
+    dx = math.sin(rad)
+    dy = -math.cos(rad)
+    if abs(dx) < 1e-15:
+        dx = 0.0
+    if abs(dy) < 1e-15:
+        dy = 0.0
+
+    radius = max(0, math.ceil((length - 1.0) / 2.0))
+    coords = np.arange(-radius, radius + 1, dtype=np.float64)
+    ox, oy = np.meshgrid(coords, coords)
+
+    t0 = np.full(ox.shape, -0.5 * length, dtype=np.float64)
+    t1 = np.full(ox.shape, 0.5 * length, dtype=np.float64)
+
+    if dx == 0.0:
+        t1 = np.where(np.abs(ox) <= 0.5, t1, t0)
+    else:
+        tx_a = (ox - 0.5) / dx
+        tx_b = (ox + 0.5) / dx
+        t0 = np.maximum(t0, np.minimum(tx_a, tx_b))
+        t1 = np.minimum(t1, np.maximum(tx_a, tx_b))
+
+    if dy == 0.0:
+        t1 = np.where(np.abs(oy) <= 0.5, t1, t0)
+    else:
+        ty_a = (oy - 0.5) / dy
+        ty_b = (oy + 0.5) / dy
+        t0 = np.maximum(t0, np.minimum(ty_a, ty_b))
+        t1 = np.minimum(t1, np.maximum(ty_a, ty_b))
+
+    weights = np.maximum(0.0, t1 - t0)
+    return weights / weights.sum()
+
+
+def apply_motion_blur(
+    frame: np.ndarray,
+    length_px: float,
+    *,
+    angle_deg: float = 0.0,
+) -> np.ndarray:
+    """Apply directional linear motion blur to an ``(H, W, 3)`` ``uint8`` frame.
+
+    Returns an exact ``uint8`` copy when ``length_px == 0.0``. Convolves with
+    :func:`motion_blur_kernel` using edge padding so constant images are
+    preserved bit-for-bit.
+    """
+    _validate_rgb_frame(frame)
+    length = _validate_non_negative(length_px, "length_px")
+    angle = _validate_finite(angle_deg, "angle_deg")
+    if length == 0.0:
+        return np.array(frame, dtype=np.uint8, copy=True)
+
+    kernel = motion_blur_kernel(length, angle_deg=angle)
+    pad = kernel.shape[0] // 2
+    img = frame.astype(np.float64)
+    padded = np.pad(img, ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+    windows = np.lib.stride_tricks.sliding_window_view(padded, kernel.shape, axis=(0, 1))
+    blurred = np.einsum("hwcij,ij->hwc", windows, kernel)
+    return np.clip(np.rint(blurred), 0, 255).astype(np.uint8)
