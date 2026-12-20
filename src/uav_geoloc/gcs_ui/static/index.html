@@ -328,6 +328,129 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 8px 10px;
     }
+    .manip-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .manip-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .manip-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .manip-card.enabled {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(24, 34, 53, 0.96);
+    }
+    .manip-card.disabled { opacity: 0.45; }
+    .manip-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 11px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .manip-card.disabled .manip-head { cursor: not-allowed; }
+    .manip-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .manip-card:not(.enabled) .manip-toggle { color: var(--muted); }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 32px;
+      height: 18px;
+      flex: 0 0 32px;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .switch-track::before {
+      content: "";
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: #94a3b8;
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .switch input:checked + .switch-track {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--cyan);
+    }
+    .switch input:checked + .switch-track::before {
+      transform: translateX(14px);
+      background: var(--cyan);
+    }
+    .switch input:focus-visible + .switch-track {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+    .manip-summary {
+      font-size: 10px;
+      font-family: ui-monospace, monospace;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .manip-summary.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+    }
+    .manip-body {
+      padding: 9px 11px 11px;
+      border-top: 1px solid rgba(38, 51, 77, 0.85);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .manip-count {
+      font-size: 10px;
+      font-family: ui-monospace, monospace;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .manip-count.has-active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+    }
     .field {
       display: flex;
       flex-direction: column;
@@ -738,7 +861,10 @@
           </div>
 
           <div class="control-group">
-            <div class="group-header"><span>Pipeline Stages (2 &ndash; 4)</span></div>
+            <div class="group-header">
+              <span>Pipeline Stages (2 &ndash; 4)</span>
+              <span id="effective-radius-preview" style="color:var(--muted);font-family:ui-monospace,monospace;">R: full map</span>
+            </div>
             <div class="group-grid">
               <div class="field">
                 <label for="ctrl-desc">Descriptor</label>
@@ -747,6 +873,15 @@
               <div class="field">
                 <label for="ctrl-top-k">Top-K <span id="val-top-k">3</span></label>
                 <input id="ctrl-top-k" name="top_k" type="range" min="1" max="10" step="1" value="3" />
+              </div>
+              <div class="field">
+                <label for="ctrl-radius">Search Radius R</label>
+                <select id="ctrl-radius" name="search_radius_m">
+                  <option value="">Full Map (No Prior)</option>
+                  <option value="500">500 m</option>
+                  <option value="250">250 m</option>
+                  <option value="100">100 m</option>
+                </select>
               </div>
               <div class="field" id="field-stage3">
                 <label for="ctrl-stage3">Stage 3 Matcher</label>
@@ -765,114 +900,198 @@
                   <option value="roma">roma</option>
                 </select>
               </div>
-              <div class="field" style="grid-column:1/-1;">
+              <div class="field">
                 <label for="ctrl-thresh">Reject Confidence Threshold <span id="val-thresh">0.00</span></label>
                 <input id="ctrl-thresh" name="confidence_threshold" type="range" min="0.0" max="0.95" step="0.05" value="0.0" />
               </div>
             </div>
           </div>
 
-          <div class="control-group">
-            <div class="group-header"><span>Telemetry &amp; Attitude Errors</span></div>
-            <div class="group-grid">
-              <div class="field">
-                <label for="ctrl-heading-err">Yaw Heading Error <span id="val-heading-err">0&deg;</span></label>
-                <input id="ctrl-heading-err" name="heading_error_deg" type="range" min="0" max="45" step="5" value="0" />
-              </div>
-              <div class="field" id="field-alt-err">
-                <label for="ctrl-alt-err">Baro Altitude Error <span id="val-alt-err">0 m</span></label>
-                <input id="ctrl-alt-err" name="altitude_error_m" type="range" min="-30" max="30" step="1" value="0" />
-              </div>
-              <div class="field" id="field-pitch">
-                <label for="ctrl-pitch">Pitch Tilt <span id="val-pitch">0&deg;</span></label>
-                <input id="ctrl-pitch" name="pitch_deg" type="range" min="-30" max="30" step="1" value="0" />
-              </div>
-              <div class="field" id="field-roll">
-                <label for="ctrl-roll">Roll Tilt <span id="val-roll">0&deg;</span></label>
-                <input id="ctrl-roll" name="roll_deg" type="range" min="-30" max="30" step="1" value="0" />
-              </div>
-            </div>
-          </div>
-
-          <div class="control-group">
+          <div class="manip-section" id="manipulations-section">
             <div class="group-header">
-              <span>Optics, Blur &amp; Photometry</span>
-              <select id="ctrl-motion-mode" style="width:auto;padding:2px 6px;font-size:11px;">
-                <option value="px">Motion: px</option>
-                <option value="physical">Motion: speed/exp</option>
-              </select>
+              <span>Camera &amp; RF Manipulations</span>
+              <span id="manipulations-active-count" class="manip-count">0 active</span>
             </div>
-            <div class="group-grid">
-              <div class="field" id="field-defocus">
-                <label for="ctrl-defocus">Defocus Blur (&sigma;) <span id="val-defocus">0.00</span></label>
-                <input id="ctrl-defocus" name="defocus_blur_sigma" type="range" min="0" max="5" step="0.25" value="0" />
+            <p class="hint">Toggle any manipulation on to reveal its settings and apply it to the current query.</p>
+            <div class="manip-list">
+              <div class="manip-card" id="card-heading">
+                <label class="manip-head" for="toggle-heading">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-heading" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Yaw Heading Error</span>
+                  </span>
+                  <span class="manip-summary" id="summary-heading">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-heading">
+                  <div class="field">
+                    <label for="ctrl-heading-err">Yaw Heading Error <span id="val-heading-err">0&deg;</span></label>
+                    <input id="ctrl-heading-err" name="heading_error_deg" type="range" min="0" max="45" step="5" value="0" />
+                  </div>
+                </div>
               </div>
-              <div class="field" id="field-bright">
-                <label for="ctrl-bright">Brightness Gain <span id="val-bright">1.00x</span></label>
-                <input id="ctrl-bright" name="brightness_gain" type="range" min="0.7" max="1.3" step="0.05" value="1.0" />
-              </div>
-              <div class="field" id="field-motion-px">
-                <label for="ctrl-motion-px">Motion Blur (px) <span id="val-motion-px">0.0 px</span></label>
-                <input id="ctrl-motion-px" name="motion_blur_px" type="range" min="0" max="15" step="0.5" value="0" />
-              </div>
-              <div class="field" id="field-motion-angle">
-                <label for="ctrl-motion-angle">Motion Angle <span id="val-motion-angle">0&deg;</span></label>
-                <input id="ctrl-motion-angle" name="motion_blur_angle_deg" type="range" min="-180" max="180" step="5" value="0" />
-              </div>
-              <div class="field hidden" id="field-speed">
-                <label for="ctrl-speed">UAV Speed <span id="val-speed">0 m/s</span></label>
-                <input id="ctrl-speed" name="speed_mps" type="range" min="0" max="40" step="1" value="0" />
-              </div>
-              <div class="field hidden" id="field-exposure">
-                <label for="ctrl-exposure">Exposure <span id="val-exposure">0.000 s</span></label>
-                <input id="ctrl-exposure" name="exposure_s" type="range" min="0" max="0.05" step="0.002" value="0" />
-              </div>
-            </div>
-          </div>
 
-          <div class="control-group">
-            <div class="group-header">
-              <span>RF Link &amp; Comms Outage</span>
-              <span id="effective-radius-preview" style="color:var(--muted);font-family:ui-monospace,monospace;">R: full</span>
-            </div>
-            <div class="group-grid">
-              <div class="field" id="field-snr">
-                <label for="ctrl-snr">AWGN SNR</label>
-                <select id="ctrl-snr" name="snr_db">
-                  <option value="">Off</option>
-                  <option value="20">20 dB</option>
-                  <option value="10">10 dB</option>
-                  <option value="0">0 dB</option>
-                </select>
+              <div class="manip-card" id="card-tilt">
+                <label class="manip-head" for="toggle-tilt">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-tilt" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Gimbal Tilt (Pitch / Roll)</span>
+                  </span>
+                  <span class="manip-summary" id="summary-tilt">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-tilt">
+                  <div class="group-grid">
+                    <div class="field" id="field-pitch">
+                      <label for="ctrl-pitch">Pitch Tilt <span id="val-pitch">0&deg;</span></label>
+                      <input id="ctrl-pitch" name="pitch_deg" type="range" min="-30" max="30" step="1" value="0" />
+                    </div>
+                    <div class="field" id="field-roll">
+                      <label for="ctrl-roll">Roll Tilt <span id="val-roll">0&deg;</span></label>
+                      <input id="ctrl-roll" name="roll_deg" type="range" min="-30" max="30" step="1" value="0" />
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div class="field" id="field-noise">
-                <label for="ctrl-noise">Image Noise (&sigma;) <span id="val-noise">0</span></label>
-                <input id="ctrl-noise" name="noise_sigma" type="range" min="0" max="25" step="1" value="0" />
+
+              <div class="manip-card" id="card-alt">
+                <label class="manip-head" for="toggle-alt">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-alt" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Barometric Altitude Error</span>
+                  </span>
+                  <span class="manip-summary" id="summary-alt">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-alt">
+                  <div class="field" id="field-alt-err">
+                    <label for="ctrl-alt-err">Baro Altitude Error <span id="val-alt-err">0 m</span></label>
+                    <input id="ctrl-alt-err" name="altitude_error_m" type="range" min="-30" max="30" step="1" value="0" />
+                  </div>
+                </div>
               </div>
-              <div class="field" id="field-packet-loss">
-                <label for="ctrl-packet-loss">Packet Loss Prob <span id="val-packet-loss">0.00</span></label>
-                <input id="ctrl-packet-loss" name="packet_loss_prob" type="range" min="0" max="1" step="0.05" value="0" />
+
+              <div class="manip-card" id="card-defocus">
+                <label class="manip-head" for="toggle-defocus">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-defocus" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Gaussian Defocus Blur</span>
+                  </span>
+                  <span class="manip-summary" id="summary-defocus">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-defocus">
+                  <div class="field" id="field-defocus">
+                    <label for="ctrl-defocus">Defocus Blur (&sigma;) <span id="val-defocus">0.00</span></label>
+                    <input id="ctrl-defocus" name="defocus_blur_sigma" type="range" min="0" max="5" step="0.25" value="0" />
+                  </div>
+                </div>
               </div>
-              <div class="field">
-                <label for="ctrl-radius">Search Radius R</label>
-                <select id="ctrl-radius" name="search_radius_m">
-                  <option value="">Full Map (No Prior)</option>
-                  <option value="500">500 m</option>
-                  <option value="250">250 m</option>
-                  <option value="100">100 m</option>
-                </select>
+
+              <div class="manip-card" id="card-motion">
+                <label class="manip-head" for="toggle-motion">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-motion" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Forward Motion Blur</span>
+                  </span>
+                  <span class="manip-summary" id="summary-motion">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-motion">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <span class="hint">Blur mode</span>
+                    <select id="ctrl-motion-mode" style="width:auto;padding:2px 6px;font-size:11px;">
+                      <option value="px">Motion: px</option>
+                      <option value="physical">Motion: speed/exp</option>
+                    </select>
+                  </div>
+                  <div class="group-grid">
+                    <div class="field" id="field-motion-px">
+                      <label for="ctrl-motion-px">Motion Blur (px) <span id="val-motion-px">0.0 px</span></label>
+                      <input id="ctrl-motion-px" name="motion_blur_px" type="range" min="0" max="15" step="0.5" value="0" />
+                    </div>
+                    <div class="field hidden" id="field-speed">
+                      <label for="ctrl-speed">UAV Speed <span id="val-speed">0 m/s</span></label>
+                      <input id="ctrl-speed" name="speed_mps" type="range" min="0" max="40" step="1" value="0" />
+                    </div>
+                    <div class="field hidden" id="field-exposure">
+                      <label for="ctrl-exposure">Exposure <span id="val-exposure">0.000 s</span></label>
+                      <input id="ctrl-exposure" name="exposure_s" type="range" min="0" max="0.05" step="0.002" value="0" />
+                    </div>
+                    <div class="field" id="field-motion-angle">
+                      <label for="ctrl-motion-angle">Motion Angle <span id="val-motion-angle">0&deg;</span></label>
+                      <input id="ctrl-motion-angle" name="motion_blur_angle_deg" type="range" min="-180" max="180" step="5" value="0" />
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div class="field" id="field-frames-since-fix">
-                <label for="ctrl-frames-since-fix">Frames Since Fix <span id="val-frames-since-fix">0</span></label>
-                <input id="ctrl-frames-since-fix" name="frames_since_fix" type="range" min="0" max="60" step="1" value="0" />
+
+              <div class="manip-card" id="card-bright">
+                <label class="manip-head" for="toggle-bright">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-bright" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Brightness Shift</span>
+                  </span>
+                  <span class="manip-summary" id="summary-bright">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-bright">
+                  <div class="field" id="field-bright">
+                    <label for="ctrl-bright">Brightness Gain <span id="val-bright">1.00x</span></label>
+                    <input id="ctrl-bright" name="brightness_gain" type="range" min="0.7" max="1.3" step="0.05" value="1.0" />
+                  </div>
+                </div>
               </div>
-              <div class="field" id="field-tx-interval">
-                <label for="ctrl-tx-interval">Tx Interval <span id="val-tx-interval">1 s</span></label>
-                <input id="ctrl-tx-interval" name="transmission_interval_s" type="range" min="1" max="10" step="1" value="1" />
+
+              <div class="manip-card" id="card-noise">
+                <label class="manip-head" for="toggle-noise">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-noise" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Noise &amp; RF AWGN</span>
+                  </span>
+                  <span class="manip-summary" id="summary-noise">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-noise">
+                  <div class="group-grid">
+                    <div class="field" id="field-snr">
+                      <label for="ctrl-snr">AWGN SNR</label>
+                      <select id="ctrl-snr" name="snr_db">
+                        <option value="">Off</option>
+                        <option value="20">20 dB</option>
+                        <option value="10">10 dB</option>
+                        <option value="0">0 dB</option>
+                      </select>
+                    </div>
+                    <div class="field" id="field-noise">
+                      <label for="ctrl-noise">Image Noise (&sigma;) <span id="val-noise">0</span></label>
+                      <input id="ctrl-noise" name="noise_sigma" type="range" min="0" max="25" step="1" value="0" />
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div class="field" id="field-max-speed" style="grid-column:1/-1;">
-                <label for="ctrl-max-speed">Max Speed (R Expansion) <span id="val-max-speed">15 m/s</span></label>
-                <input id="ctrl-max-speed" name="max_speed_mps" type="range" min="1" max="40" step="1" value="15" />
+
+              <div class="manip-card" id="card-comms">
+                <label class="manip-head" for="toggle-comms">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-comms" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>RF Packet Loss &amp; Outage</span>
+                  </span>
+                  <span class="manip-summary" id="summary-comms">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-comms">
+                  <div class="group-grid">
+                    <div class="field" id="field-packet-loss">
+                      <label for="ctrl-packet-loss">Packet Loss Prob <span id="val-packet-loss">0.00</span></label>
+                      <input id="ctrl-packet-loss" name="packet_loss_prob" type="range" min="0" max="1" step="0.05" value="0" />
+                    </div>
+                    <div class="field" id="field-frames-since-fix">
+                      <label for="ctrl-frames-since-fix">Frames Since Fix <span id="val-frames-since-fix">0</span></label>
+                      <input id="ctrl-frames-since-fix" name="frames_since_fix" type="range" min="0" max="60" step="1" value="0" />
+                    </div>
+                    <div class="field" id="field-tx-interval">
+                      <label for="ctrl-tx-interval">Tx Interval <span id="val-tx-interval">1 s</span></label>
+                      <input id="ctrl-tx-interval" name="transmission_interval_s" type="range" min="1" max="10" step="1" value="1" />
+                    </div>
+                    <div class="field" id="field-max-speed">
+                      <label for="ctrl-max-speed">Max Speed (R Expansion) <span id="val-max-speed">15 m/s</span></label>
+                      <input id="ctrl-max-speed" name="max_speed_mps" type="range" min="1" max="40" step="1" value="15" />
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1145,6 +1364,106 @@
       $("panel-sweep").classList.toggle("active", !isInspector);
     }
 
+    const MANIPULATION_KEYS = [
+      "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms",
+    ];
+
+    function isManipEnabled(key) {
+      const el = $(`toggle-${key}`);
+      return Boolean(el && el.checked);
+    }
+
+    function seedManipDefault(key) {
+      if (key === "heading" && Number($("ctrl-heading-err").value) === 0) {
+        $("ctrl-heading-err").value = "10";
+        $("val-heading-err").textContent = "10°";
+      } else if (key === "tilt" && Number($("ctrl-pitch").value) === 0 && Number($("ctrl-roll").value) === 0) {
+        $("ctrl-pitch").value = "10";
+        $("val-pitch").textContent = "10°";
+      } else if (key === "alt" && Number($("ctrl-alt-err").value) === 0) {
+        $("ctrl-alt-err").value = "10";
+        $("val-alt-err").textContent = "10 m";
+      } else if (key === "defocus" && Number($("ctrl-defocus").value) === 0) {
+        $("ctrl-defocus").value = "1.5";
+        $("val-defocus").textContent = "1.50";
+      } else if (key === "motion") {
+        const isPhysical = $("ctrl-motion-mode").value === "physical";
+        if (isPhysical && Number($("ctrl-speed").value) === 0 && Number($("ctrl-exposure").value) === 0) {
+          $("ctrl-speed").value = "20";
+          $("val-speed").textContent = "20 m/s";
+          $("ctrl-exposure").value = "0.01";
+          $("val-exposure").textContent = "0.010 s";
+        } else if (!isPhysical && Number($("ctrl-motion-px").value) === 0) {
+          $("ctrl-motion-px").value = "5";
+          $("val-motion-px").textContent = "5.0 px";
+        }
+      } else if (key === "bright" && Number($("ctrl-bright").value) === 1.0) {
+        $("ctrl-bright").value = "1.2";
+        $("val-bright").textContent = "1.20x";
+      } else if (key === "noise" && $("ctrl-snr").value === "" && Number($("ctrl-noise").value) === 0) {
+        $("ctrl-noise").value = "10";
+        $("val-noise").textContent = "10";
+      } else if (key === "comms" && Number($("ctrl-packet-loss").value) === 0 && Number($("ctrl-frames-since-fix").value) === 0) {
+        $("ctrl-frames-since-fix").value = "5";
+        $("val-frames-since-fix").textContent = "5";
+      }
+    }
+
+    function formatManipSummary(key) {
+      if (!isManipEnabled(key)) return "Off";
+      if (key === "heading") return `±${$("ctrl-heading-err").value}°`;
+      if (key === "tilt") {
+        const p = Number($("ctrl-pitch").value);
+        const r = Number($("ctrl-roll").value);
+        return `P ${p}° / R ${r}°`;
+      }
+      if (key === "alt") {
+        const a = Number($("ctrl-alt-err").value);
+        return `${a > 0 ? "+" : ""}${a} m`;
+      }
+      if (key === "defocus") return `σ=${Number($("ctrl-defocus").value).toFixed(2)}`;
+      if (key === "motion") {
+        const ang = Number($("ctrl-motion-angle").value);
+        if ($("ctrl-motion-mode").value === "physical") {
+          return `${$("ctrl-speed").value} m/s · ${Number($("ctrl-exposure").value).toFixed(3)}s`;
+        }
+        return `${Number($("ctrl-motion-px").value).toFixed(1)} px @ ${ang}°`;
+      }
+      if (key === "bright") return `${Number($("ctrl-bright").value).toFixed(2)}x`;
+      if (key === "noise") {
+        const parts = [];
+        if ($("ctrl-snr").value !== "") parts.push(`${$("ctrl-snr").value} dB`);
+        if (Number($("ctrl-noise").value) > 0) parts.push(`σ=${$("ctrl-noise").value}`);
+        return parts.length > 0 ? parts.join(" · ") : "0";
+      }
+      if (key === "comms") {
+        const parts = [];
+        const loss = Number($("ctrl-packet-loss").value);
+        const frames = Number($("ctrl-frames-since-fix").value);
+        if (loss > 0) parts.push(`loss ${(loss * 100).toFixed(0)}%`);
+        if (frames > 0) parts.push(`gap ${frames}f`);
+        return parts.length > 0 ? parts.join(" · ") : "0";
+      }
+      return "On";
+    }
+
+    function syncManipulationsUI() {
+      let activeCount = 0;
+      for (const key of MANIPULATION_KEYS) {
+        const enabled = isManipEnabled(key);
+        if (enabled) activeCount += 1;
+        $(`card-${key}`).classList.toggle("enabled", enabled);
+        $(`config-${key}`).classList.toggle("hidden", !enabled);
+        const sumEl = $(`summary-${key}`);
+        sumEl.textContent = formatManipSummary(key);
+        sumEl.classList.toggle("active", enabled);
+      }
+      const badge = $("manipulations-active-count");
+      badge.textContent = `${activeCount} active`;
+      badge.classList.toggle("has-active", activeCount > 0);
+      updateEffectiveRadiusPreview();
+    }
+
     function updateEffectiveRadiusPreview() {
       const radRaw = $("ctrl-radius").value;
       if (!radRaw) {
@@ -1152,7 +1471,8 @@
         return;
       }
       const baseR = Number(radRaw);
-      const frames = Number($("ctrl-frames-since-fix").value || 0);
+      const commsOn = isManipEnabled("comms");
+      const frames = commsOn ? Number($("ctrl-frames-since-fix").value || 0) : 0;
       const tx = Number($("ctrl-tx-interval").value || 1);
       const maxSpeed = Number($("ctrl-max-speed").value || 15);
       const expanded = baseR + frames * tx * maxSpeed;
@@ -1439,8 +1759,16 @@
 
     function collectInspectorParams(point, heading) {
       const radiusVal = $("ctrl-radius").value;
-      const snrVal = $("ctrl-snr").value;
       const isPhysical = $("ctrl-motion-mode").value === "physical";
+      const headingOn = isManipEnabled("heading");
+      const tiltOn = isManipEnabled("tilt");
+      const altOn = isManipEnabled("alt");
+      const defocusOn = isManipEnabled("defocus");
+      const motionOn = isManipEnabled("motion");
+      const brightOn = isManipEnabled("bright");
+      const noiseOn = isManipEnabled("noise");
+      const commsOn = isManipEnabled("comms");
+      const snrVal = noiseOn ? $("ctrl-snr").value : "";
       return {
         map_col: point ? point.col : null,
         map_row: point ? point.row : null,
@@ -1449,22 +1777,22 @@
         top_k: Number($("ctrl-top-k").value),
         stage3_matcher: $("ctrl-stage3").value,
         stage4_pose: $("ctrl-stage4").value,
-        heading_error_deg: Number($("ctrl-heading-err").value),
-        altitude_error_m: Number($("ctrl-alt-err").value),
-        pitch_deg: Number($("ctrl-pitch").value),
-        roll_deg: Number($("ctrl-roll").value),
-        defocus_blur_sigma: Number($("ctrl-defocus").value),
-        motion_blur_px: isPhysical ? 0.0 : Number($("ctrl-motion-px").value),
-        motion_blur_angle_deg: Number($("ctrl-motion-angle").value),
-        speed_mps: isPhysical ? Number($("ctrl-speed").value) : 0.0,
-        exposure_s: isPhysical ? Number($("ctrl-exposure").value) : 0.0,
-        brightness_gain: Number($("ctrl-bright").value),
+        heading_error_deg: headingOn ? Number($("ctrl-heading-err").value) : 0.0,
+        altitude_error_m: altOn ? Number($("ctrl-alt-err").value) : 0.0,
+        pitch_deg: tiltOn ? Number($("ctrl-pitch").value) : 0.0,
+        roll_deg: tiltOn ? Number($("ctrl-roll").value) : 0.0,
+        defocus_blur_sigma: defocusOn ? Number($("ctrl-defocus").value) : 0.0,
+        motion_blur_px: motionOn && !isPhysical ? Number($("ctrl-motion-px").value) : 0.0,
+        motion_blur_angle_deg: motionOn ? Number($("ctrl-motion-angle").value) : 0.0,
+        speed_mps: motionOn && isPhysical ? Number($("ctrl-speed").value) : 0.0,
+        exposure_s: motionOn && isPhysical ? Number($("ctrl-exposure").value) : 0.0,
+        brightness_gain: brightOn ? Number($("ctrl-bright").value) : 1.0,
         snr_db: snrVal === "" ? null : Number(snrVal),
-        noise_sigma: Number($("ctrl-noise").value),
-        packet_loss_prob: Number($("ctrl-packet-loss").value),
+        noise_sigma: noiseOn ? Number($("ctrl-noise").value) : 0.0,
+        packet_loss_prob: commsOn ? Number($("ctrl-packet-loss").value) : 0.0,
         search_radius_m: radiusVal ? Number(radiusVal) : null,
-        frames_since_fix: Number($("ctrl-frames-since-fix").value),
-        transmission_interval_s: Number($("ctrl-tx-interval").value),
+        frames_since_fix: commsOn ? Number($("ctrl-frames-since-fix").value) : 0,
+        transmission_interval_s: commsOn ? Number($("ctrl-tx-interval").value) : 1.0,
         max_speed_mps: Number($("ctrl-max-speed").value),
         confidence_threshold: Number($("ctrl-thresh").value),
         include_perturbation_strip: true,
@@ -1474,9 +1802,13 @@
     function renderStaticScenario() {
       const b = state.staticBundle;
       const desc = $("ctrl-desc").value;
-      const herr = nearestValue(b.options.heading_errors_deg, Number($("ctrl-heading-err").value));
-      $("ctrl-heading-err").value = String(herr);
-      $("val-heading-err").textContent = `${herr}°`;
+      const rawHerr = isManipEnabled("heading") ? Number($("ctrl-heading-err").value) : 0;
+      const herr = nearestValue(b.options.heading_errors_deg, rawHerr);
+      if (isManipEnabled("heading")) {
+        $("ctrl-heading-err").value = String(herr);
+        $("val-heading-err").textContent = `${herr}°`;
+        syncManipulationsUI();
+      }
 
       const radRaw = $("ctrl-radius").value;
       const radKey = radRaw ? radRaw : "full";
@@ -2137,8 +2469,15 @@
       $("val-tx-interval").textContent = "1 s";
       $("ctrl-max-speed").value = "15";
       $("val-max-speed").textContent = "15 m/s";
-      updateEffectiveRadiusPreview();
-      if (state.mode === "static") renderStaticScenario();
+      for (const key of MANIPULATION_KEYS) {
+        $(`toggle-${key}`).checked = false;
+      }
+      syncManipulationsUI();
+      if (state.mode === "static") {
+        renderStaticScenario();
+      } else {
+        runLocalization(state.lastPoint, state.lastHeading);
+      }
     }
 
     function disableLiveOnlyControls() {
@@ -2147,6 +2486,8 @@
         "ctrl-defocus", "ctrl-motion-mode", "ctrl-motion-px", "ctrl-motion-angle",
         "ctrl-speed", "ctrl-exposure", "ctrl-bright", "ctrl-snr", "ctrl-noise",
         "ctrl-packet-loss", "ctrl-frames-since-fix", "ctrl-tx-interval", "ctrl-max-speed",
+        "toggle-tilt", "toggle-alt", "toggle-defocus", "toggle-motion",
+        "toggle-bright", "toggle-noise", "toggle-comms",
         "btn-load-scene", "ctrl-source", "ctrl-source-split", "ctrl-source-stub",
         "btn-run-sweep", "btn-compare", "btn-export-config",
       ];
@@ -2159,6 +2500,8 @@
         "field-defocus", "field-motion-px", "field-motion-angle", "field-speed", "field-exposure",
         "field-bright", "field-snr", "field-noise", "field-packet-loss",
         "field-frames-since-fix", "field-tx-interval", "field-max-speed",
+        "card-tilt", "card-alt", "card-defocus", "card-motion",
+        "card-bright", "card-noise", "card-comms",
       ];
       for (const id of fieldIds) {
         const el = $(id);
@@ -2262,7 +2605,24 @@
       updateEffectiveRadiusPreview();
       if (state.mode === "static") renderStaticScenario();
     });
-    $("ctrl-motion-mode").addEventListener("change", syncMotionModeUI);
+    $("ctrl-motion-mode").addEventListener("change", () => {
+      syncMotionModeUI();
+      if (isManipEnabled("motion")) seedManipDefault("motion");
+      syncManipulationsUI();
+    });
+    $("ctrl-snr").addEventListener("change", syncManipulationsUI);
+
+    for (const key of MANIPULATION_KEYS) {
+      $(`toggle-${key}`).addEventListener("change", () => {
+        if (isManipEnabled(key)) seedManipDefault(key);
+        syncManipulationsUI();
+        if (state.mode === "static") {
+          if (key === "heading") renderStaticScenario();
+        } else {
+          runLocalization(state.lastPoint, state.lastHeading);
+        }
+      });
+    }
 
     const sliderBindings = [
       ["ctrl-top-k", "val-top-k", (v) => v],
@@ -2286,14 +2646,14 @@
     for (const [id, outId, fmt] of sliderBindings) {
       $(id).addEventListener("input", (e) => {
         $(outId).textContent = fmt(e.target.value);
-        if (id === "ctrl-frames-since-fix" || id === "ctrl-tx-interval" || id === "ctrl-max-speed") {
-          updateEffectiveRadiusPreview();
-        }
+        syncManipulationsUI();
         if (state.mode === "static" && (id === "ctrl-heading-err" || id === "ctrl-thresh")) {
           renderStaticScenario();
         }
       });
     }
+
+    syncManipulationsUI();
 
     $("btn-run-sweep").addEventListener("click", startSweep);
     $("btn-stop-poll").addEventListener("click", () => {

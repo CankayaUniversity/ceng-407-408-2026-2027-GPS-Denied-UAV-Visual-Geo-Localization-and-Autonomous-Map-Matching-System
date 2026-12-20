@@ -483,3 +483,17 @@ def test_index_html_served_by_dispatch_request() -> None:
     assert status == 200
     assert "text/html" in ctype
     assert body == load_index_html()
+
+
+def test_index_html_declares_toggleable_manipulation_cards() -> None:
+    _html, parser = _parse_index()
+    ids = set(parser.ids)
+    keys = ("heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms")
+    required = {"manipulations-section", "manipulations-active-count"}
+    for key in keys:
+        required.add(f"card-{key}")
+        required.add(f"toggle-{key}")
+        required.add(f"summary-{key}")
+        required.add(f"config-{key}")
+    missing = sorted(required - ids)
+    assert not missing, f"Missing manipulation toggle card IDs: {missing}"
