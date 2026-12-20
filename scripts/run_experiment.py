@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -21,7 +22,8 @@ from uav_geoloc.config import (
 )
 from uav_geoloc.datasets import DatasetScene, load_dataset
 from uav_geoloc.features import DinoV2Extractor, VladPCA
-from uav_geoloc.synthetic import align_north
+from uav_geoloc.perturbations import apply_tilt_perturbation
+from uav_geoloc.retrieval import TileRetriever, compute_retrieval_recall, preprocess_query
 
 ExtractorFn = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
 
@@ -55,46 +57,62 @@ def evaluate_scene(
     batch_size: int,
     seed: int,
 ) -> list[dict[str, Any]]:
-    """Evaluate tile retrieval recall (R@1, R@5) across all configured conditions."""
-    xy = np.array([(t.x, t.y) for t in scene.tiles])
-    truth = np.array([(q.x, q.y) for q in scene.queries])
+    """Evaluate tile retrieval recall (R@1, R@5, R@10) across all configured conditions."""
+    truth = np.array([(q.x, q.y) for q in scene.queries], dtype=np.float64)
     tile_crops = [
         scene.map_image[t.row : t.row + t.size, t.col : t.col + t.size] for t in scene.tiles
     ]
     index = _describe_batched(extractor, tile_crops, batch_size)
+    retriever = TileRetriever.from_descriptors(index, scene.tiles)
 
     rows: list[dict[str, Any]] = []
     for cond in conditions:
         local = np.random.default_rng(seed + 1)  # paired perturbations across conditions
         queries: list[np.ndarray] = []
-        priors: list[np.ndarray] = []
+        priors: list[tuple[float, float] | None] = []
         for q in scene.queries:
-            noisy = q.image * cond.brightness_gain + local.normal(0, 1, q.image.shape) * (
+            if cond.pitch_deg != 0.0 or cond.roll_deg != 0.0:
+                q_fov_deg = math.degrees(2.0 * math.atan(q.footprint_m / (2.0 * q.altitude_m)))
+                base_img = apply_tilt_perturbation(
+                    q.image,
+                    pitch_deg=cond.pitch_deg,
+                    roll_deg=cond.roll_deg,
+                    fov_deg=q_fov_deg,
+                )
+            else:
+                base_img = q.image
+            noisy = base_img * cond.brightness_gain + local.normal(0, 1, base_img.shape) * (
                 cond.noise_sigma
             )
             noisy_u8 = np.clip(noisy, 0, 255).astype(np.uint8)
             err = cond.heading_error_deg * float(local.choice([-1, 1]))
-            queries.append(align_north(noisy_u8, q.heading_deg + err))
+            queries.append(preprocess_query(noisy_u8, q.heading_deg + err))
             if cond.search_radius_m is not None:
-                angle = local.uniform(0, 2 * np.pi)
-                offset = cond.search_radius_m / 2 * np.sqrt(local.random())
-                pos = np.array([q.x, q.y])
-                priors.append(pos + offset * np.array([np.cos(angle), np.sin(angle)]))
+                angle = float(local.uniform(0, 2 * np.pi))
+                offset = cond.search_radius_m / 2 * float(np.sqrt(local.random()))
+                priors.append((q.x + offset * np.cos(angle), q.y + offset * np.sin(angle)))
+            else:
+                priors.append(None)
 
         found = _describe_batched(extractor, queries, batch_size)
         for key in descriptors:
-            similarity = found[key] @ index[key].T
-            if cond.search_radius_m is not None:
-                distance = np.linalg.norm(xy[None] - np.array(priors)[:, None], axis=2)
-                similarity[distance > cond.search_radius_m] = -np.inf
-            top = np.argsort(-similarity, axis=1)[:, :5]
-            hit = np.linalg.norm(xy[top] - truth[:, None], axis=2) <= scene.footprint_m / 2
+            matches = retriever.search_batch(
+                key,
+                found[key],
+                k=10,
+                priors_xy=priors,
+                search_radii_m=cond.search_radius_m,
+            )
+            recall = compute_retrieval_recall(
+                matches, truth, hit_radius_m=scene.footprint_m / 2, ks=(1, 5, 10)
+            )
             rows.append(
                 {
                     "condition": cond.name,
                     "descriptor": key,
-                    "r_at_1": float(hit[:, 0].mean()),
-                    "r_at_5": float(hit.any(1).mean()),
+                    "r_at_1": float(recall[1]),
+                    "r_at_5": float(recall[5]),
+                    "r_at_10": float(recall[10]),
                     "num_queries": len(scene.queries),
                     "num_tiles": len(scene.tiles),
                 }
@@ -193,10 +211,11 @@ def main() -> None:
 
     payload = json.loads(results_path.read_text(encoding="utf-8"))
     print(f"Experiment: {cfg.name} (commit {payload['commit_hash'][:8]})")
-    print(f"{'condition':20s}{'desc':6s}{'R@1':>7s}{'R@5':>7s}")
+    print(f"{'condition':20s}{'desc':6s}{'R@1':>7s}{'R@5':>7s}{'R@10':>7s}")
     for row in payload["metrics"]:
         print(
-            f"{row['condition']:20s}{row['descriptor']:6s}{row['r_at_1']:7.1%}{row['r_at_5']:7.1%}"
+            f"{row['condition']:20s}{row['descriptor']:6s}"
+            f"{row['r_at_1']:7.1%}{row['r_at_5']:7.1%}{row['r_at_10']:7.1%}"
         )
     print(f"Saved results to {results_path}")
 

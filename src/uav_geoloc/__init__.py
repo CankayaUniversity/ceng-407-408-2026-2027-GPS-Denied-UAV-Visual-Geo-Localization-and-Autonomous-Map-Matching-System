@@ -1,5 +1,21 @@
 """GNSS-denied UAV visual geo-localization."""
 
+from uav_geoloc.confidence import (
+    REJECTION_MESSAGE,
+    CalibrationSample,
+    ConfidenceAssessment,
+    ConfidenceCalibrationArtifact,
+    ConfidenceEstimator,
+    ConfidenceScorerConfig,
+    ConfidenceSignals,
+    OutageSample,
+    calibrate_error_radius,
+    calibrate_outage_speed_coeff,
+    compute_confidence_score,
+    compute_outage_radius,
+    predict_error_radius,
+    split_conformal_quantile,
+)
 from uav_geoloc.features import (
     DinoV2Extractor,
     VladPCA,
@@ -18,6 +34,11 @@ from uav_geoloc.matching import (
     rerank_candidates,
     verify_matches_ransac,
 )
+from uav_geoloc.perturbations import (
+    MAX_TILT_DEG,
+    apply_tilt_perturbation,
+    tilt_homography,
+)
 from uav_geoloc.pose import (
     CandidatePoseResult,
     CandidateTile,
@@ -30,33 +51,64 @@ from uav_geoloc.pose import (
     extract_4dof_pose,
     fit_similarity_ransac,
 )
+from uav_geoloc.retrieval import (
+    FaissTileIndex,
+    RetrievalMatch,
+    TileRetriever,
+    compute_retrieval_recall,
+    expand_radius,
+    preprocess_query,
+)
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "MAX_TILT_DEG",
+    "REJECTION_MESSAGE",
+    "CalibrationSample",
     "CandidatePoseResult",
     "CandidateRerankResult",
     "CandidateTile",
+    "ConfidenceAssessment",
+    "ConfidenceCalibrationArtifact",
+    "ConfidenceEstimator",
+    "ConfidenceScorerConfig",
+    "ConfidenceSignals",
     "DenseMatchResult",
     "DenseMatcher",
     "DinoV2Extractor",
+    "FaissTileIndex",
     "LocalMatchResult",
     "LocalMatcher",
+    "OutageSample",
     "PoseEstimate",
     "RansacVerificationResult",
     "RerankSummary",
+    "RetrievalMatch",
     "RoMaMatcher",
     "SimilarityTransform",
     "SuperPointLightGlueMatcher",
+    "TileRetriever",
     "VladPCA",
     "__version__",
+    "apply_tilt_perturbation",
+    "calibrate_error_radius",
+    "calibrate_outage_speed_coeff",
+    "compute_confidence_score",
+    "compute_outage_radius",
+    "compute_retrieval_recall",
     "estimate_pose_from_candidates",
+    "expand_radius",
     "extract_4dof_pose",
     "fit_kmeans",
     "fit_similarity_ransac",
     "gem_pool",
     "l2_normalize",
+    "predict_error_radius",
+    "preprocess_query",
     "rerank_candidates",
+    "split_conformal_quantile",
+    "tilt_homography",
     "verify_matches_ransac",
     "vlad_encode",
 ]

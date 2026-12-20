@@ -10,6 +10,8 @@ from typing import Any
 import yaml
 from dotenv import load_dotenv
 
+from uav_geoloc.perturbations import validate_tilt_angle
+
 VALID_SPLITS = ("dev", "val", "test")
 
 
@@ -45,6 +47,12 @@ class ConditionConfig:
     search_radius_m: float | None = None
     noise_sigma: float = 0.0
     brightness_gain: float = 1.0
+    pitch_deg: float = 0.0
+    roll_deg: float = 0.0
+
+    def __post_init__(self) -> None:
+        validate_tilt_angle(self.pitch_deg, "pitch_deg")
+        validate_tilt_angle(self.roll_deg, "roll_deg")
 
 
 @dataclass(frozen=True)
@@ -144,6 +152,8 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
             ),
             noise_sigma=float(c.get("noise_sigma", 0.0)),
             brightness_gain=float(c.get("brightness_gain", 1.0)),
+            pitch_deg=float(c.get("pitch_deg", 0.0)),
+            roll_deg=float(c.get("roll_deg", 0.0)),
         )
         for c in conds_raw
     )

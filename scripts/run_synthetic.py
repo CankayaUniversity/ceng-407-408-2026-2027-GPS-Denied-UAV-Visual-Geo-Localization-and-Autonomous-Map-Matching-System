@@ -11,22 +11,29 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from uav_geoloc.features import DinoV2Extractor, VladPCA, gem_pool, l2_normalize
-from uav_geoloc.synthetic import align_north, make_world, render_frame
+from uav_geoloc.perturbations import apply_tilt_perturbation
+from uav_geoloc.retrieval import TileRetriever, compute_retrieval_recall, preprocess_query
+from uav_geoloc.synthetic import make_world, render_frame
 from uav_geoloc.tiling import ground_footprint_m, make_tiles
 
 RESOLUTION = 0.5  # metres per map pixel
 ALTITUDE, FOV = 80.0, 70.0
 
-# name, heading error (deg), search radius (m, None = whole map), noise sigma, brightness
-CONDITIONS: list[tuple[str, float, float | None, float, float]] = [
-    ("ideal", 0.0, None, 0.0, 1.0),
-    ("heading 10", 10.0, None, 0.0, 1.0),
-    ("heading 30", 30.0, None, 0.0, 1.0),
-    ("brightness +20%", 0.0, None, 0.0, 1.2),
-    ("noise 5", 0.0, None, 5.0, 1.0),
-    ("noise 15", 0.0, None, 15.0, 1.0),
-    ("ideal, R=250 m", 0.0, 250.0, 0.0, 1.0),
-    ("ideal, R=100 m", 0.0, 100.0, 0.0, 1.0),
+# name, heading error (deg), search radius (m, None = whole map), noise sigma, brightness,
+# pitch (deg), roll (deg)
+CONDITIONS: list[tuple[str, float, float | None, float, float, float, float]] = [
+    ("ideal", 0.0, None, 0.0, 1.0, 0.0, 0.0),
+    ("heading 10", 10.0, None, 0.0, 1.0, 0.0, 0.0),
+    ("heading 30", 30.0, None, 0.0, 1.0, 0.0, 0.0),
+    ("brightness +20%", 0.0, None, 0.0, 1.2, 0.0, 0.0),
+    ("noise 5", 0.0, None, 5.0, 1.0, 0.0, 0.0),
+    ("noise 15", 0.0, None, 15.0, 1.0, 0.0, 0.0),
+    ("ideal, R=500 m", 0.0, 500.0, 0.0, 1.0, 0.0, 0.0),
+    ("ideal, R=250 m", 0.0, 250.0, 0.0, 1.0, 0.0, 0.0),
+    ("ideal, R=100 m", 0.0, 100.0, 0.0, 1.0, 0.0, 0.0),
+    ("pitch 5", 0.0, None, 0.0, 1.0, 5.0, 0.0),
+    ("pitch 10", 0.0, None, 0.0, 1.0, 10.0, 0.0),
+    ("roll 10", 0.0, None, 0.0, 1.0, 0.0, 10.0),
 ]
 
 
@@ -96,7 +103,6 @@ def main() -> None:
         round(footprint / RESOLUTION),
         (RESOLUTION, 0, 0, 0, -RESOLUTION, 0),
     )
-    xy = np.array([(t.x, t.y) for t in tiles])
 
     extent = args.map_size * RESOLUTION
     truth = rng.uniform(footprint, extent - footprint, (args.frames, 2)) * (1, -1)
@@ -135,31 +141,49 @@ def main() -> None:
         vlad_models[label] = base_vlad if dim == base_vlad.out_dim else base_vlad.with_out_dim(dim)
 
     index = build_descriptors(tile_cls, tile_patches, vlad_models)
+    retriever = TileRetriever.from_descriptors(index, tiles)
     descriptor_keys = ("cls", "gem", *vlad_models.keys())
 
-    print(f"{'condition':18s}{'desc':9s}{'R@1':>6s}{'R@5':>6s}")
-    for name, heading_error, radius, sigma, gain in CONDITIONS:
+    print(f"{'condition':18s}{'desc':9s}{'R@1':>6s}{'R@5':>6s}{'R@10':>6s}")
+    for name, heading_error, radius, sigma, gain, pitch_deg, roll_deg in CONDITIONS:
         local = np.random.default_rng(args.seed + 1)  # paired across conditions
-        queries, priors = [], []
+        queries: list[np.ndarray] = []
+        priors: list[tuple[float, float] | None] = []
         for frame, position, heading in zip(frames, truth, headings, strict=True):
-            noisy = frame * gain + local.normal(0, 1, frame.shape) * sigma
+            base_frame = (
+                apply_tilt_perturbation(frame, pitch_deg=pitch_deg, roll_deg=roll_deg, fov_deg=FOV)
+                if (pitch_deg != 0.0 or roll_deg != 0.0)
+                else frame
+            )
+            noisy = base_frame * gain + local.normal(0, 1, base_frame.shape) * sigma
             noisy = np.clip(noisy, 0, 255).astype(np.uint8)
             error = heading_error * local.choice([-1, 1])
-            queries.append(align_north(noisy, heading + error))
-            if radius:  # last reliable position, up to R/2 away from the truth
-                angle = local.uniform(0, 2 * np.pi)
-                offset = radius / 2 * np.sqrt(local.random())
-                priors.append(position + offset * np.array([np.cos(angle), np.sin(angle)]))
+            queries.append(preprocess_query(noisy, heading + error))
+            if radius is not None:  # last reliable position, up to R/2 away from the truth
+                angle = float(local.uniform(0, 2 * np.pi))
+                offset = radius / 2 * float(np.sqrt(local.random()))
+                priors.append(
+                    (
+                        float(position[0] + offset * np.cos(angle)),
+                        float(position[1] + offset * np.sin(angle)),
+                    )
+                )
+            else:
+                priors.append(None)
         q_cls, q_patches = extract_tokens_batched(extractor, queries)
         found = build_descriptors(q_cls, q_patches, vlad_models)
         for key in descriptor_keys:
-            similarity = found[key] @ index[key].T
-            if radius:
-                distance = np.linalg.norm(xy[None] - np.array(priors)[:, None], axis=2)
-                similarity[distance > radius] = -np.inf
-            top = np.argsort(-similarity, axis=1)[:, :5]
-            hit = np.linalg.norm(xy[top] - truth[:, None], axis=2) <= footprint / 2
-            print(f"{name:18s}{key:9s}{hit[:, 0].mean():6.0%}{hit.any(1).mean():6.0%}")
+            matches = retriever.search_batch(
+                key,
+                found[key],
+                k=10,
+                priors_xy=priors,
+                search_radii_m=radius,
+            )
+            recall = compute_retrieval_recall(
+                matches, truth, hit_radius_m=footprint / 2, ks=(1, 5, 10)
+            )
+            print(f"{name:18s}{key:9s}{recall[1]:6.0%}{recall[5]:6.0%}{recall[10]:6.0%}")
 
 
 if __name__ == "__main__":
