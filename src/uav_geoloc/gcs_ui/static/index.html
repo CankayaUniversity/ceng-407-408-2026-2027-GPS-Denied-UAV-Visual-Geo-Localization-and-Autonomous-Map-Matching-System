@@ -887,6 +887,31 @@
             </div>
             <p class="hint">Toggle any manipulation on to reveal its settings and apply it to the current query.</p>
             <div class="manip-list">
+              <div class="manip-card" id="card-rotation">
+                <label class="manip-head" for="toggle-rotation">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-rotation" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>UAV Flight Rotation</span>
+                  </span>
+                  <span class="manip-summary" id="summary-rotation">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-rotation">
+                  <div class="group-grid">
+                    <div class="field">
+                      <label for="ctrl-rotation-mode">Rotation Mode</label>
+                      <select id="ctrl-rotation-mode">
+                        <option value="random">Random (0&deg;&ndash;360&deg;)</option>
+                        <option value="manual">Manual Angle</option>
+                      </select>
+                    </div>
+                    <div class="field hidden" id="field-rotation-deg">
+                      <label for="ctrl-rotation-deg">UAV Heading <span id="val-rotation-deg">45&deg;</span></label>
+                      <input id="ctrl-rotation-deg" name="heading_deg" type="range" min="0" max="355" step="5" value="45" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="manip-card" id="card-heading">
                 <label class="manip-head" for="toggle-heading">
                   <span class="manip-toggle">
@@ -1338,7 +1363,7 @@
     }
 
     const MANIPULATION_KEYS = [
-      "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms",
+      "rotation", "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms",
     ];
 
     function isManipEnabled(key) {
@@ -1384,6 +1409,11 @@
 
     function formatManipSummary(key) {
       if (!isManipEnabled(key)) return "Off";
+      if (key === "rotation") {
+        return $("ctrl-rotation-mode").value === "manual"
+          ? `${$("ctrl-rotation-deg").value}°`
+          : "Random";
+      }
       if (key === "heading") return `±${$("ctrl-heading-err").value}°`;
       if (key === "tilt") {
         const p = Number($("ctrl-pitch").value);
@@ -1451,6 +1481,11 @@
       const expanded = baseR + frames * tx * maxSpeed;
       $("effective-radius-preview").textContent =
         frames > 0 ? `R_eff: ${expanded.toFixed(0)} m` : `R: ${baseR.toFixed(0)} m`;
+    }
+
+    function syncRotationModeUI() {
+      const isManual = $("ctrl-rotation-mode").value === "manual";
+      $("field-rotation-deg").classList.toggle("hidden", !isManual);
     }
 
     function syncMotionModeUI() {
@@ -1609,6 +1644,7 @@
     }
 
     const MANIPULATION_LABELS = {
+      rotation: "Rotation",
       heading: "Heading",
       tilt: "Tilt",
       alt: "Altitude",
@@ -1725,6 +1761,13 @@
     function collectInspectorParams(point, heading) {
       const radiusVal = $("ctrl-radius").value;
       const isPhysical = $("ctrl-motion-mode").value === "physical";
+      const rotationOn = isManipEnabled("rotation");
+      let resolvedHeading = 0.0;
+      if (rotationOn) {
+        resolvedHeading = $("ctrl-rotation-mode").value === "manual"
+          ? Number($("ctrl-rotation-deg").value)
+          : (heading !== undefined ? heading : null);
+      }
       const headingOn = isManipEnabled("heading");
       const tiltOn = isManipEnabled("tilt");
       const altOn = isManipEnabled("alt");
@@ -1737,7 +1780,7 @@
       return {
         map_col: point ? point.col : null,
         map_row: point ? point.row : null,
-        heading_deg: heading !== undefined ? heading : null,
+        heading_deg: resolvedHeading,
         descriptor: $("ctrl-desc").value,
         top_k: Number($("ctrl-top-k").value),
         stage3_matcher: $("ctrl-stage3").value,
@@ -2387,6 +2430,10 @@
       $("ctrl-stage4").value = "none";
       $("ctrl-thresh").value = "0.0";
       $("val-thresh").textContent = "0.00";
+      $("ctrl-rotation-mode").value = "random";
+      $("ctrl-rotation-deg").value = "45";
+      $("val-rotation-deg").textContent = "45°";
+      syncRotationModeUI();
       $("ctrl-heading-err").value = "0";
       $("val-heading-err").textContent = "0°";
       $("ctrl-alt-err").value = "0";
@@ -2438,6 +2485,7 @@
         "ctrl-defocus", "ctrl-motion-mode", "ctrl-motion-px", "ctrl-motion-angle",
         "ctrl-speed", "ctrl-exposure", "ctrl-bright", "ctrl-snr", "ctrl-noise",
         "ctrl-packet-loss", "ctrl-frames-since-fix", "ctrl-tx-interval", "ctrl-max-speed",
+        "toggle-rotation", "ctrl-rotation-mode", "ctrl-rotation-deg",
         "toggle-tilt", "toggle-alt", "toggle-defocus", "toggle-motion",
         "toggle-bright", "toggle-noise", "toggle-comms",
         "btn-load-scene", "ctrl-source", "ctrl-source-split", "ctrl-source-stub",
@@ -2452,6 +2500,7 @@
         "field-defocus", "field-motion-px", "field-motion-angle", "field-speed", "field-exposure",
         "field-bright", "field-snr", "field-noise", "field-packet-loss",
         "field-frames-since-fix", "field-tx-interval", "field-max-speed",
+        "card-rotation", "field-rotation-deg",
         "card-tilt", "card-alt", "card-defocus", "card-motion",
         "card-bright", "card-noise", "card-comms",
       ];
@@ -2555,6 +2604,16 @@
       updateEffectiveRadiusPreview();
       if (state.mode === "static") renderStaticScenario();
     });
+    $("ctrl-rotation-mode").addEventListener("change", () => {
+      syncRotationModeUI();
+      syncManipulationsUI();
+      if (state.mode === "live" && isManipEnabled("rotation")) {
+        const h = $("ctrl-rotation-mode").value === "manual"
+          ? Number($("ctrl-rotation-deg").value)
+          : null;
+        runLocalization(state.lastPoint, h);
+      }
+    });
     $("ctrl-motion-mode").addEventListener("change", () => {
       syncMotionModeUI();
       if (isManipEnabled("motion")) seedManipDefault("motion");
@@ -2568,6 +2627,13 @@
         syncManipulationsUI();
         if (state.mode === "static") {
           if (key === "heading") renderStaticScenario();
+        } else if (key === "rotation") {
+          const h = isManipEnabled("rotation")
+            ? ($("ctrl-rotation-mode").value === "manual"
+              ? Number($("ctrl-rotation-deg").value)
+              : null)
+            : 0.0;
+          runLocalization(state.lastPoint, h);
         } else {
           runLocalization(state.lastPoint, state.lastHeading);
         }
@@ -2576,6 +2642,7 @@
 
     const sliderBindings = [
       ["ctrl-top-k", "val-top-k", (v) => v],
+      ["ctrl-rotation-deg", "val-rotation-deg", (v) => `${v}°`],
       ["ctrl-heading-err", "val-heading-err", (v) => `${v}°`],
       ["ctrl-alt-err", "val-alt-err", (v) => `${v} m`],
       ["ctrl-pitch", "val-pitch", (v) => `${v}°`],
@@ -2603,6 +2670,7 @@
       });
     }
 
+    syncRotationModeUI();
     syncManipulationsUI();
 
     $("btn-run-sweep").addEventListener("click", startSweep);
