@@ -1,5 +1,21 @@
 """GNSS-denied UAV visual geo-localization."""
 
+from uav_geoloc.confidence import (
+    REJECTION_MESSAGE,
+    CalibrationSample,
+    ConfidenceAssessment,
+    ConfidenceCalibrationArtifact,
+    ConfidenceEstimator,
+    ConfidenceScorerConfig,
+    ConfidenceSignals,
+    OutageSample,
+    calibrate_error_radius,
+    calibrate_outage_speed_coeff,
+    compute_confidence_score,
+    compute_outage_radius,
+    predict_error_radius,
+    split_conformal_quantile,
+)
 from uav_geoloc.features import (
     DinoV2Extractor,
     VladPCA,
@@ -38,12 +54,20 @@ __version__ = "0.1.0"
 
 __all__ = [
     "MAX_TILT_DEG",
+    "REJECTION_MESSAGE",
+    "CalibrationSample",
     "CandidatePoseResult",
     "CandidateTile",
+    "ConfidenceAssessment",
+    "ConfidenceCalibrationArtifact",
+    "ConfidenceEstimator",
+    "ConfidenceScorerConfig",
+    "ConfidenceSignals",
     "DenseMatchResult",
     "DenseMatcher",
     "DinoV2Extractor",
     "FaissTileIndex",
+    "OutageSample",
     "PoseEstimate",
     "RetrievalMatch",
     "RoMaMatcher",
@@ -52,6 +76,10 @@ __all__ = [
     "VladPCA",
     "__version__",
     "apply_tilt_perturbation",
+    "calibrate_error_radius",
+    "calibrate_outage_speed_coeff",
+    "compute_confidence_score",
+    "compute_outage_radius",
     "compute_retrieval_recall",
     "estimate_pose_from_candidates",
     "expand_radius",
@@ -60,7 +88,9 @@ __all__ = [
     "fit_similarity_ransac",
     "gem_pool",
     "l2_normalize",
+    "predict_error_radius",
     "preprocess_query",
+    "split_conformal_quantile",
     "tilt_homography",
     "vlad_encode",
 ]
