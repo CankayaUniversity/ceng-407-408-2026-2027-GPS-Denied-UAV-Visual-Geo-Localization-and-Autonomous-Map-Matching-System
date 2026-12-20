@@ -1,0 +1,32 @@
+name: uav-visloc-retrieval-val-ablation
+seed: 0
+
+# Reproducible Stage 1-2 retrieval ablation (Objective 1, Hypothesis H2, WP2).
+# Fits VLAD+PCA strictly on 'dev' reference tiles and evaluates on disjoint 'dev' and 'val'.
+# Test split regions are NEVER accessed during ablation or descriptor selection.
+dataset:
+  name: uav_visloc
+  manifest_path: configs/uav_visloc_splits.yaml
+  fit_split: dev
+  eval_splits: [dev, val]
+  tile_overlap: 0.5
+  max_frames_per_region: 60
+  frame_stride: 1
+  frame_size: 224
+
+retrieval:
+  model_name: dinov2_vits14
+  image_size: 224
+  batch_size: 16
+  vlad_clusters: 32
+  vlad_dims: [256, 512]
+  descriptors: [cls, gem, vlad256, vlad512]
+
+evaluation:
+  radii_m: [100.0, 250.0, 500.0, null]
+  heading_errors_deg: [0.0, 10.0, 30.0]
+  ks: [1, 5, 10]
+  altitude_bins_m: [0.0, 80.0, 140.0, 300.0]
+  alpha: 0.05
+  confidence: 0.95
+  n_boot: 500
