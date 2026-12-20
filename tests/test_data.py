@@ -1,0 +1,373 @@
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+import rasterio
+from rasterio.errors import NotGeoreferencedWarning
+from rasterio.transform import from_origin
+
+from uav_geoloc.config import DatasetConfig
+from uav_geoloc.data import (
+    CameraMetadata,
+    FlightFrame,
+    FlightSequence,
+    GeoBounds,
+    RegionSplit,
+    SplitManifest,
+    SplitOverlapError,
+    TestSplitAccessError,
+    UAVVisLocDataset,
+    latlon_to_utm,
+    load_split_manifest,
+    normalize_heading_deg,
+    summarize_manifest,
+    utm_epsg_from_lonlat,
+    validate_disjoint_splits,
+)
+from uav_geoloc.datasets import load_dataset
+from uav_geoloc.synthetic import make_world
+
+
+def _write_rgb_tiff(
+    path: Path,
+    image: np.ndarray,
+    *,
+    georeferenced: bool = False,
+    origin_e: float = 500000.0,
+    origin_n: float = 3120000.0,
+    res: float = 0.5,
+    epsg: int = 32649,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    height, width = image.shape[:2]
+    kwargs: dict[str, object] = {
+        "driver": "GTiff",
+        "height": height,
+        "width": width,
+        "count": 3,
+        "dtype": image.dtype,
+    }
+    if georeferenced:
+        kwargs["crs"] = f"EPSG:{epsg}"
+        kwargs["transform"] = from_origin(origin_e, origin_n, res, res)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        with rasterio.open(path, "w", **kwargs) as dst:
+            dst.write(np.moveaxis(image, -1, 0))
+
+
+def _make_region(
+    region_id: str,
+    split: str,
+    bounds: GeoBounds,
+    terrain: str = "urban",
+    epsg: int | None = None,
+) -> RegionSplit:
+    return RegionSplit(
+        region_id=region_id,
+        split=split,
+        terrain=terrain,
+        bounds=bounds,
+        camera=CameraMetadata(model="DJI-Test", fov_deg=90.0),
+        flight_dir=f"uav_visloc/{region_id}/drone",
+        metadata_csv=f"uav_visloc/{region_id}/{region_id}.csv",
+        satellite_map=f"uav_visloc/{region_id}/satellite{region_id}.tif",
+        epsg=epsg,
+    )
+
+
+def _create_synthetic_uav_visloc_tree(tmp_path: Path) -> tuple[Path, SplitManifest]:
+    """Build a tiny synthetic UAV-VisLoc directory with dev, val, and test flights."""
+    dev_region = _make_region(
+        "01",
+        "dev",
+        GeoBounds(west=112.98, south=28.22, east=113.02, north=28.26),
+        terrain="agricultural",
+        epsg=32649,
+    )
+    val_region = _make_region(
+        "07",
+        "val",
+        GeoBounds(west=116.98, south=32.61, east=117.04, north=32.66),
+        terrain="mixed",
+        epsg=32650,
+    )
+    test_region = _make_region(
+        "09",
+        "test",
+        GeoBounds(west=117.22, south=31.82, east=117.28, north=31.87),
+        terrain="urban",
+        epsg=32650,
+    )
+
+    world = make_world(240, seed=5)
+    for region, (lat0, lon0) in (
+        (dev_region, (28.24, 113.00)),
+        (val_region, (32.63, 117.00)),
+        (test_region, (31.84, 117.25)),
+    ):
+        e0, n0, epsg = latlon_to_utm(lat0, lon0, epsg=region.resolved_epsg)
+        _write_rgb_tiff(
+            tmp_path / region.satellite_map,
+            world,
+            georeferenced=True,
+            origin_e=e0 - 60.0,
+            origin_n=n0 + 60.0,
+            res=0.5,
+            epsg=epsg,
+        )
+        rows = ["filename,date,lat,lon,height,Phi1,Phi2,Phi3"]
+        for i in range(3):
+            fname = f"{region.region_id}_{i:04d}.tif"
+            frame_img = np.full((16, 16, 3), fill_value=20 + i * 30, dtype=np.uint8)
+            _write_rgb_tiff(tmp_path / region.flight_dir / fname, frame_img)
+            lat = lat0 + i * 0.0001
+            lon = lon0 + i * 0.0001
+            heading = (-15.0 + i * 45.0) if i == 0 else (30.0 * i)
+            rows.append(
+                f"{fname},2024-06-01T10:00:0{i},{lat:.6f},{lon:.6f},{30.0 + i * 5.0},{heading},0,0"
+            )
+        csv_path = tmp_path / region.metadata_csv
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    manifest = SplitManifest(
+        dataset_name="uav_visloc",
+        version="test",
+        regions=(dev_region, val_region, test_region),
+    )
+    return tmp_path, manifest
+
+
+def test_camera_and_frame_schema_validation(tmp_path: Path) -> None:
+    cam = CameraMetadata(model="DJI-M300", fov_deg=90.0)
+    frame = FlightFrame(
+        frame_id="f001",
+        flight_id="01_flight",
+        sequence_index=0,
+        image_path=tmp_path / "f001.tif",
+        x=500000.0,
+        y=3120000.0,
+        epsg=32649,
+        heading_deg=-45.0,
+        altitude_m=100.0,
+        camera=cam,
+        terrain="urban",
+        timestamp_s=10.0,
+        split="dev",
+        region_id="01",
+    )
+    assert frame.heading_deg == pytest.approx(315.0)
+    assert frame.footprint_m == pytest.approx(200.0)
+    assert normalize_heading_deg(360.0) == 0.0
+
+    with pytest.raises(ValueError, match="modality"):
+        CameraMetadata(model="ThermalCam", fov_deg=60.0, modality="thermal")
+    with pytest.raises(ValueError, match="modality"):
+        CameraMetadata(model="ObliqueCam", fov_deg=60.0, modality="oblique")
+    with pytest.raises(ValueError, match="fov_deg"):
+        CameraMetadata(model="BadFOV", fov_deg=180.0)
+    with pytest.raises(ValueError, match="altitude_m"):
+        FlightFrame(
+            frame_id="f002",
+            flight_id="01_flight",
+            sequence_index=1,
+            image_path=tmp_path / "f002.tif",
+            x=500000.0,
+            y=3120000.0,
+            epsg=32649,
+            heading_deg=0.0,
+            altitude_m=0.0,
+            camera=cam,
+            terrain="urban",
+        )
+
+
+def test_utm_epsg_and_projection_exact_values() -> None:
+    # Zone 36N central meridian is 33E; equator at central meridian maps to (500000, 0).
+    assert utm_epsg_from_lonlat(33.0, 0.0) == 32636
+    assert utm_epsg_from_lonlat(113.0, 28.24) == 32649
+    assert utm_epsg_from_lonlat(-46.63, -23.55) == 32723
+    assert utm_epsg_from_lonlat(180.0, 10.0) == 32660
+
+    easting, northing, epsg = latlon_to_utm(0.0, 33.0)
+    assert epsg == 32636
+    assert easting == pytest.approx(500000.0, abs=1e-6)
+    assert northing == pytest.approx(0.0, abs=1e-6)
+
+
+def test_disjoint_split_validation_and_overlap_detection() -> None:
+    dev = _make_region("01", "dev", GeoBounds(10.0, 10.0, 11.0, 11.0))
+    val_ok = _make_region("02", "val", GeoBounds(12.0, 10.0, 13.0, 11.0))
+    test_ok = _make_region("03", "test", GeoBounds(14.0, 10.0, 15.0, 11.0))
+    validate_disjoint_splits([dev, val_ok, test_ok])
+
+    # Interior overlap between dev and val
+    val_overlap = _make_region("04", "val", GeoBounds(10.5, 10.5, 11.5, 11.5))
+    with pytest.raises(SplitOverlapError, match="Geographic overlap"):
+        validate_disjoint_splits([dev, val_overlap])
+
+    # Touching boundary between dev and test is rejected conservatively
+    test_touching = _make_region("05", "test", GeoBounds(11.0, 10.0, 12.0, 11.0))
+    with pytest.raises(SplitOverlapError, match="Geographic overlap"):
+        validate_disjoint_splits([dev, test_touching])
+
+    # Duplicate region ID
+    dup = _make_region("01", "val", GeoBounds(20.0, 20.0, 21.0, 21.0))
+    with pytest.raises(SplitOverlapError, match="Duplicate region_id"):
+        validate_disjoint_splits([dev, dup])
+
+
+def test_versioned_uav_visloc_manifest_is_valid_and_disjoint() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    manifest = load_split_manifest(repo_root / "configs" / "uav_visloc_splits.yaml")
+    assert manifest.dataset_name == "uav_visloc"
+    assert manifest.available_splits() == ("dev", "val")
+    assert manifest.available_splits(allow_test=True) == ("dev", "val", "test")
+    assert len(manifest.regions_for_split("dev")) >= 1
+    assert len(manifest.regions_for_split("val")) >= 1
+    assert len(manifest.regions_for_split("test", allow_test=True)) >= 1
+
+    summary = summarize_manifest(manifest)
+    assert set(summary["splits"]) == {"dev", "val"}
+
+
+def test_test_split_guard_blocks_default_access(tmp_path: Path) -> None:
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    dataset = UAVVisLocDataset(data_dir=data_dir, manifest=manifest)
+
+    assert dataset.available_splits() == ("dev", "val")
+    assert dataset.available_splits(allow_test=True) == ("dev", "val", "test")
+
+    with pytest.raises(TestSplitAccessError, match="allow_test=True"):
+        dataset.list_regions("test")
+    with pytest.raises(TestSplitAccessError, match="allow_test=True"):
+        list(dataset.iter_flights("test"))
+    with pytest.raises(TestSplitAccessError, match="allow_test=True"):
+        list(dataset.iter_frames("test"))
+
+    test_regions = dataset.list_regions("test", allow_test=True)
+    assert len(test_regions) == 1
+    with pytest.raises(TestSplitAccessError, match="allow_test=True"):
+        dataset.load_flight(test_regions[0])
+
+    test_flight = dataset.load_flight(test_regions[0], allow_test=True)
+    assert test_flight.split == "test"
+    assert len(test_flight.frames) == 3
+
+
+def test_uav_visloc_loader_yields_sequential_utm_frames(tmp_path: Path) -> None:
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    dataset = UAVVisLocDataset(data_dir=data_dir, manifest=manifest)
+
+    frames = list(dataset.iter_frames("dev"))
+    assert len(frames) == 3
+    assert [f.sequence_index for f in frames] == [0, 1, 2]
+    assert all(f.epsg == 32649 for f in frames)
+    assert all(f.terrain == "agricultural" for f in frames)
+    assert all(f.camera.model == "DJI-Test" and f.camera.fov_deg == 90.0 for f in frames)
+    # Heading -15 deg wrapped to 345 deg
+    assert frames[0].heading_deg == pytest.approx(345.0)
+    assert [f.altitude_m for f in frames] == [30.0, 35.0, 40.0]
+    # North/east progression matches increasing lat/lon
+    assert frames[0].x < frames[1].x < frames[2].x
+    assert frames[0].y < frames[1].y < frames[2].y
+
+    img0 = frames[0].load_image()
+    assert img0.shape == (16, 16, 3)
+    assert img0.dtype == np.uint8
+    assert int(img0[0, 0, 0]) == 20
+
+
+def test_canonical_utm_csv_and_sequential_order_enforcement(tmp_path: Path) -> None:
+    region = _make_region("02", "dev", GeoBounds(119.90, 32.44, 119.95, 32.49), epsg=32650)
+    for i in range(2):
+        _write_rgb_tiff(
+            tmp_path / region.flight_dir / f"f{i}.tif",
+            np.zeros((8, 8, 3), dtype=np.uint8),
+        )
+
+    csv_path = tmp_path / region.metadata_csv
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    # Out-of-order sequence_index (1 before 0) must be rejected by FlightSequence
+    csv_path.write_text(
+        "frame_id,filename,sequence_index,timestamp_s,x,y,heading_deg,altitude_m\n"
+        "f1,f1.tif,1,2.0,200010.0,3590010.0,90.0,80.0\n"
+        "f0,f0.tif,0,1.0,200000.0,3590000.0,45.0,80.0\n",
+        encoding="utf-8",
+    )
+    dataset = UAVVisLocDataset(
+        data_dir=tmp_path,
+        manifest=SplitManifest(dataset_name="uav_visloc", version="test", regions=(region,)),
+    )
+    with pytest.raises(ValueError, match="strictly increasing"):
+        dataset.load_flight(region)
+
+    # Fix sequence order but keep decreasing timestamps -> rejected
+    csv_path.write_text(
+        "frame_id,filename,sequence_index,timestamp_s,x,y,heading_deg,altitude_m\n"
+        "f0,f0.tif,0,5.0,200000.0,3590000.0,45.0,80.0\n"
+        "f1,f1.tif,1,2.0,200010.0,3590010.0,90.0,80.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="non-decreasing"):
+        dataset.load_flight(region)
+
+    # Valid sequential order passes
+    csv_path.write_text(
+        "frame_id,filename,sequence_index,timestamp_s,x,y,heading_deg,altitude_m\n"
+        "f0,f0.tif,0,1.0,200000.0,3590000.0,45.0,80.0\n"
+        "f1,f1.tif,1,2.0,200010.0,3590010.0,90.0,80.0\n",
+        encoding="utf-8",
+    )
+    flight = dataset.load_flight(region)
+    assert isinstance(flight, FlightSequence)
+    assert [(f.x, f.y) for f in flight.frames] == [(200000.0, 3590000.0), (200010.0, 3590010.0)]
+
+
+def test_uav_visloc_adapter_integration_and_test_guard(tmp_path: Path) -> None:
+    data_dir, _manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    manifest_file = tmp_path / "manifest.yaml"
+    manifest_file.write_text(
+        "dataset: uav_visloc\n"
+        'version: "1.0"\n'
+        "regions:\n"
+        '  - id: "01"\n'
+        "    split: dev\n"
+        "    terrain: agricultural\n"
+        "    epsg: 32649\n"
+        "    bounds: {west: 112.98, south: 28.22, east: 113.02, north: 28.26}\n"
+        "    camera: {model: DJI-Test, fov_deg: 90.0}\n"
+        "    flight_dir: uav_visloc/01/drone\n"
+        "    metadata_csv: uav_visloc/01/01.csv\n"
+        "    satellite_map: uav_visloc/01/satellite01.tif\n"
+        '  - id: "09"\n'
+        "    split: test\n"
+        "    terrain: urban\n"
+        "    epsg: 32650\n"
+        "    bounds: {west: 117.22, south: 31.82, east: 117.28, north: 31.87}\n"
+        "    camera: {model: DJI-Test, fov_deg: 90.0}\n"
+        "    flight_dir: uav_visloc/09/drone\n"
+        "    metadata_csv: uav_visloc/09/09.csv\n"
+        "    satellite_map: uav_visloc/09/satellite09.tif\n",
+        encoding="utf-8",
+    )
+
+    dev_cfg = DatasetConfig(
+        name="uav_visloc",
+        split="dev",
+        map_path=str(manifest_file),
+        num_frames=2,
+        tile_overlap=0.5,
+    )
+    scene = load_dataset(dev_cfg, data_dir=data_dir, seed=0)
+    assert scene.name == "uav_visloc"
+    assert scene.split == "dev"
+    assert scene.epsg == 32649
+    assert len(scene.tiles) > 0
+    assert len(scene.queries) == 2
+
+    test_cfg = DatasetConfig(name="uav_visloc", split="test", map_path=str(manifest_file))
+    with pytest.raises(TestSplitAccessError, match="allow_test=True"):
+        load_dataset(test_cfg, data_dir=data_dir, seed=0)
