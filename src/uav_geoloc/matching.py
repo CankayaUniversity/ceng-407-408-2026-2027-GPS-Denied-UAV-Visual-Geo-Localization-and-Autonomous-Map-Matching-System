@@ -15,7 +15,7 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import numpy as np
 
@@ -390,5 +390,115 @@ class SuperPointLightGlueMatcher:
         return LocalMatchResult(
             query_pts=kpts0[pairs[:, 0]],
             tile_pts=kpts1[pairs[:, 1]],
+            scores=scores,
+        )
+
+
+_VALID_LOFTR_PRETRAINED = ("outdoor", "indoor")
+
+
+def _rgb_to_gray_bchw_tensor(image_rgb: np.ndarray, device: str) -> Any:
+    """Convert an HxWx3 RGB array to a (1, 1, H, W) grayscale float32 tensor in [0, 1]."""
+    chw = _rgb_to_chw_tensor(image_rgb, device)
+    gray = 0.299 * chw[0] + 0.587 * chw[1] + 0.114 * chw[2]
+    return gray.clamp(0.0, 1.0).unsqueeze(0).unsqueeze(0)
+
+
+class LoFTRMatcher:
+    """Lazy-loading Kornia LoFTR adapter behind ``LocalMatcher``.
+
+    ``kornia`` and pretrained LoFTR weights are imported and loaded lazily on
+    the first ``match()`` call so offline unit tests and CI require no network
+    access or optional packages.
+
+    License notice: both ``kornia`` and LoFTR (Sun et al., 2021) are licensed
+    under the Apache License 2.0.
+    """
+
+    def __init__(
+        self,
+        pretrained: Literal["outdoor", "indoor"] = "outdoor",
+        *,
+        device: str | None = None,
+        model: Any | None = None,
+    ) -> None:
+        if pretrained not in _VALID_LOFTR_PRETRAINED:
+            raise ValueError(f"pretrained must be 'outdoor' or 'indoor', got {pretrained!r}")
+        self.pretrained = pretrained
+        self._requested_device = device
+        self._device: str | None = device
+        self._model = model
+
+    @property
+    def device(self) -> str:
+        """Resolved PyTorch device string (defaults to CUDA when available, else CPU)."""
+        if self._device is None:
+            import torch
+
+            self._device = self._requested_device or (
+                "cuda" if torch.cuda.is_available() else "cpu"
+            )
+        return self._device
+
+    def _ensure_model(self) -> Any:
+        if self._model is not None:
+            return self._model
+
+        try:
+            from kornia.feature import LoFTR
+        except ImportError as exc:
+            raise ImportError(
+                "LoFTRMatcher requires the optional 'kornia' package. "
+                "Install it with `uv pip install kornia` "
+                "(or inject a stub model instance for offline tests)."
+            ) from exc
+
+        dev = self.device
+        self._model = LoFTR(pretrained=self.pretrained).eval().to(dev)
+        return self._model
+
+    def match(self, query_rgb: np.ndarray, tile_rgb: np.ndarray) -> LocalMatchResult:
+        """Match a query RGB frame against a reference tile RGB crop using LoFTR."""
+        import torch
+
+        model = self._ensure_model()
+        dev = self.device
+        t_query = _rgb_to_gray_bchw_tensor(query_rgb, dev)
+        t_tile = _rgb_to_gray_bchw_tensor(tile_rgb, dev)
+
+        with torch.inference_mode():
+            outputs = model({"image0": t_query, "image1": t_tile})
+
+        kpts0 = _to_numpy(_unbatch_first(outputs["keypoints0"]), np.float64).reshape(-1, 2)
+        kpts1 = _to_numpy(_unbatch_first(outputs["keypoints1"]), np.float64).reshape(-1, 2)
+
+        raw_conf = outputs.get("confidence")
+        scores: np.ndarray | None = None
+        if raw_conf is not None:
+            scores = _to_numpy(_unbatch_first(raw_conf), np.float64).reshape(-1)
+
+        raw_batch_idx = outputs.get("batch_indexes")
+        if raw_batch_idx is not None and len(kpts0) > 0:
+            batch_idx = _to_numpy(raw_batch_idx, np.int64).reshape(-1)
+            if batch_idx.shape != (len(kpts0),):
+                raise ValueError(
+                    f"batch_indexes must have shape ({len(kpts0)},), got {batch_idx.shape}"
+                )
+            mask = batch_idx == 0
+            kpts0 = kpts0[mask]
+            kpts1 = kpts1[mask]
+            if scores is not None:
+                scores = scores[mask]
+
+        if len(kpts0) == 0:
+            return LocalMatchResult(
+                query_pts=np.empty((0, 2), dtype=np.float64),
+                tile_pts=np.empty((0, 2), dtype=np.float64),
+                scores=np.empty((0,), dtype=np.float64) if scores is not None else None,
+            )
+
+        return LocalMatchResult(
+            query_pts=kpts0,
+            tile_pts=kpts1,
             scores=scores,
         )
