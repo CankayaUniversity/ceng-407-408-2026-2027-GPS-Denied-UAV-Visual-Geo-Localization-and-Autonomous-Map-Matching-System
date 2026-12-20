@@ -47,6 +47,10 @@ If your tool doesn't load skills automatically, open the file and follow it.
 > were on. (Planned: require PRs, a passing `ci` check, and linear history once an admin enables it.)
 
 ### Agent rules
+- **Dependencies between issues use GitHub's native "blocked by" relationship**, never a `status:blocked`
+  label (it no longer exists) or a plain-text "Blocked by #N" note. Link only open blockers, using
+  `gh api -X POST repos/{owner}/{repo}/issues/<blocked>/dependencies/blocked_by -F issue_id=<blocker internal id>`
+  (see the `create-issue` skill, step 6). Before starting an issue, check its native blockers are closed.
 - Ask a human before: merging, closing others' issues/PRs, changing CI or branch settings, adding heavy
   dependencies, or running anything that downloads large models or datasets.
 - Never commit datasets, map tiles, model weights, FAISS indexes, secrets, or notebook outputs.

@@ -25,7 +25,6 @@
 
   { "name": "status:needs-triage", "color": "e4e669", "description": "Labels/scope not yet confirmed" },
   { "name": "status:claimed",      "color": "006b75", "description": "Someone is working on it (/claim)" },
-  { "name": "status:blocked",      "color": "000000", "description": "Waiting on another issue or decision" },
 
   { "name": "duplicate",       "color": "cfd3d7", "description": "Already tracked elsewhere" }
 ]

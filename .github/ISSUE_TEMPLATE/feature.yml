@@ -46,4 +46,4 @@ body:
     id: notes
     attributes:
       label: Notes / references
-      description: Related issues (blocked by, parent), papers, proposal sections, links.
+      description: Related issues, parent, papers, proposal sections, links. Set blockers via GitHub's native "Blocked by" relationship (Relationships in the sidebar), not here.
