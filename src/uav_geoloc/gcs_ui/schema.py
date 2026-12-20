@@ -103,6 +103,27 @@ class TileCandidatePayload:
 
 
 @dataclass(frozen=True)
+class PerturbationStepPayload:
+    """Single step in the 5-stage visual perturbation diagnostic strip."""
+
+    label: str
+    image_data_url: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "label": self.label,
+            "image_data_url": self.image_data_url,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PerturbationStepPayload:
+        return cls(
+            label=str(data["label"]),
+            image_data_url=str(data.get("image_data_url", "")),
+        )
+
+
+@dataclass(frozen=True)
 class LocalizationPayload:
     """Extensible GCS localization payload covering Stages 1-5 outputs."""
 
@@ -113,6 +134,7 @@ class LocalizationPayload:
     ground_truth_xy: tuple[float, float] | None = None
     prior_xy: tuple[float, float] | None = None
     search_radius_m: float | None = None
+    effective_search_radius_m: float | None = None
     heading_deg: float | None = None
     ground_truth_heading_deg: float | None = None
     altitude_m: float | None = None
@@ -122,6 +144,11 @@ class LocalizationPayload:
     elapsed_ms: float = 0.0
     descriptor: str = "gem"
     status: LocalizationStatus = "ok"
+    packet_dropped: bool = False
+    perturbation_strip: tuple[PerturbationStepPayload, ...] | None = None
+    stage3: dict[str, Any] | None = None
+    stage4: dict[str, Any] | None = None
+    stage5: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -134,6 +161,7 @@ class LocalizationPayload:
             ),
             "prior_xy": list(self.prior_xy) if self.prior_xy is not None else None,
             "search_radius_m": self.search_radius_m,
+            "effective_search_radius_m": self.effective_search_radius_m,
             "heading_deg": self.heading_deg,
             "ground_truth_heading_deg": self.ground_truth_heading_deg,
             "altitude_m": self.altitude_m,
@@ -143,6 +171,15 @@ class LocalizationPayload:
             "elapsed_ms": self.elapsed_ms,
             "descriptor": self.descriptor,
             "status": self.status,
+            "packet_dropped": self.packet_dropped,
+            "perturbation_strip": (
+                [step.to_dict() for step in self.perturbation_strip]
+                if self.perturbation_strip is not None
+                else None
+            ),
+            "stage3": self.stage3,
+            "stage4": self.stage4,
+            "stage5": self.stage5,
         }
 
     @classmethod
@@ -162,6 +199,15 @@ class LocalizationPayload:
             raw = data.get(key)
             return float(raw) if raw is not None else None
 
+        raw_strip = data.get("perturbation_strip")
+        strip: tuple[PerturbationStepPayload, ...] | None = None
+        if raw_strip is not None:
+            strip = tuple(PerturbationStepPayload.from_dict(item) for item in raw_strip)
+
+        raw_stage3 = data.get("stage3")
+        raw_stage4 = data.get("stage4")
+        raw_stage5 = data.get("stage5")
+
         return cls(
             query=str(data["query"]),
             north_aligned=str(data["north_aligned"]),
@@ -172,6 +218,7 @@ class LocalizationPayload:
             ground_truth_xy=_xy("ground_truth_xy"),
             prior_xy=_xy("prior_xy"),
             search_radius_m=_opt_float("search_radius_m"),
+            effective_search_radius_m=_opt_float("effective_search_radius_m"),
             heading_deg=_opt_float("heading_deg"),
             ground_truth_heading_deg=_opt_float("ground_truth_heading_deg"),
             altitude_m=_opt_float("altitude_m"),
@@ -181,6 +228,11 @@ class LocalizationPayload:
             elapsed_ms=float(data.get("elapsed_ms", 0.0)),
             descriptor=str(data.get("descriptor", "gem")),
             status=status,
+            packet_dropped=bool(data.get("packet_dropped", False)),
+            perturbation_strip=strip,
+            stage3=dict(raw_stage3) if isinstance(raw_stage3, dict) else None,
+            stage4=dict(raw_stage4) if isinstance(raw_stage4, dict) else None,
+            stage5=dict(raw_stage5) if isinstance(raw_stage5, dict) else None,
         )
 
 
