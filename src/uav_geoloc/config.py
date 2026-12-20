@@ -13,18 +13,20 @@ from dotenv import load_dotenv
 from uav_geoloc.perturbations import validate_tilt_angle
 
 VALID_SPLITS = ("dev", "val", "test")
+VALID_PRECISIONS = ("fp32", "bf16", "fp16")
 
 
 @dataclass(frozen=True)
 class RuntimePaths:
-    """Resolved local or Colab paths for datasets and experiment artifacts."""
+    """Resolved local or Colab paths for datasets, feature caches, and experiment artifacts."""
 
     data_dir: Path
     artifacts_dir: Path
+    cache_dir: Path | None = None
 
 
 def resolve_paths(env_file: Path | None = None) -> RuntimePaths:
-    """Resolve data and artifact directories from environment variables or a .env file.
+    """Resolve data, artifact, and optional cache directories from env vars or a .env file.
 
     Existing environment variables always take precedence over values in ``env_file``.
     """
@@ -35,7 +37,9 @@ def resolve_paths(env_file: Path | None = None) -> RuntimePaths:
 
     data_dir = Path(os.environ.get("UAV_GEOLOC_DATA_DIR", "data"))
     artifacts_dir = Path(os.environ.get("UAV_GEOLOC_ARTIFACTS_DIR", "artifacts"))
-    return RuntimePaths(data_dir=data_dir, artifacts_dir=artifacts_dir)
+    cache_raw = os.environ.get("UAV_GEOLOC_CACHE_DIR")
+    cache_dir = Path(cache_raw) if cache_raw else None
+    return RuntimePaths(data_dir=data_dir, artifacts_dir=artifacts_dir, cache_dir=cache_dir)
 
 
 @dataclass(frozen=True)
@@ -79,9 +83,16 @@ class RetrievalConfig:
     image_size: int = 224
     batch_size: int = 16
     descriptors: tuple[str, ...] = ("cls", "gem")
+    precision: str = "fp32"
     vlad_clusters: int = 32
     vlad_dim: int = 256
     vlad_model_path: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.precision not in VALID_PRECISIONS:
+            raise ValueError(
+                f"retrieval.precision must be one of {VALID_PRECISIONS}, got {self.precision!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -135,6 +146,7 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
         image_size=int(ret_raw.get("image_size", 224)),
         batch_size=int(ret_raw.get("batch_size", 16)),
         descriptors=descriptors,
+        precision=str(ret_raw.get("precision", "fp32")),
         vlad_clusters=int(ret_raw.get("vlad_clusters", 32)),
         vlad_dim=int(ret_raw.get("vlad_dim", 256)),
         vlad_model_path=str(vlad_model_raw) if vlad_model_raw is not None else None,

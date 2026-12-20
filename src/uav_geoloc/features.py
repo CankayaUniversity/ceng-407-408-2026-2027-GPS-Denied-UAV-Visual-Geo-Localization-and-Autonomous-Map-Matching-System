@@ -10,6 +10,16 @@ import numpy as np
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+VALID_PRECISIONS = ("fp32", "bf16", "fp16")
+
+
+def resolve_autocast_dtype(precision: str, device: str, torch_mod: Any) -> Any | None:
+    """Resolve the CUDA autocast dtype for ``precision``, falling back to fp32 on non-CUDA."""
+    if precision not in VALID_PRECISIONS:
+        raise ValueError(f"precision must be one of {VALID_PRECISIONS}, got {precision!r}")
+    if precision == "fp32" or not device.startswith("cuda"):
+        return None
+    return torch_mod.bfloat16 if precision == "bf16" else torch_mod.float16
 
 
 def l2_normalize(x: np.ndarray) -> np.ndarray:
@@ -328,14 +338,20 @@ class DinoV2Extractor:
         device: str | None = None,
         vlad: VladPCA | Path | str | None = None,
         backbone: Any | None = None,
+        precision: str = "fp32",
     ) -> None:
         import torch
 
         if image_size % 14:
             raise ValueError("image_size must be a multiple of 14")
+        if precision not in VALID_PRECISIONS:
+            raise ValueError(f"precision must be one of {VALID_PRECISIONS}, got {precision!r}")
         self.torch = torch
         self.image_size = image_size
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.precision = precision
+        self._autocast_dtype = resolve_autocast_dtype(precision, self.device, torch)
+        self.effective_precision = precision if self._autocast_dtype is not None else "fp32"
         if backbone is not None:
             self.model = backbone.eval().to(self.device)
         else:
@@ -369,9 +385,13 @@ class DinoV2Extractor:
             )
         batch = ((torch.cat(resized) - mean) / std).to(self.device)
         with torch.inference_mode():
-            out = self.model.forward_features(batch)
-        cls = out["x_norm_clstoken"].cpu().numpy()
-        patches = out["x_norm_patchtokens"].cpu().numpy()
+            if self._autocast_dtype is not None:
+                with torch.amp.autocast(device_type="cuda", dtype=self._autocast_dtype):
+                    out = self.model.forward_features(batch)
+            else:
+                out = self.model.forward_features(batch)
+        cls = out["x_norm_clstoken"].float().cpu().numpy()
+        patches = out["x_norm_patchtokens"].float().cpu().numpy()
         return cls, patches
 
     def fit_vlad(
