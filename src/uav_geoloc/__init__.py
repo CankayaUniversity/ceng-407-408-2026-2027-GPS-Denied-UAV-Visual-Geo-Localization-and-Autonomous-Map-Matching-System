@@ -8,6 +8,16 @@ from uav_geoloc.features import (
     l2_normalize,
     vlad_encode,
 )
+from uav_geoloc.matching import (
+    CandidateRerankResult,
+    LocalMatcher,
+    LocalMatchResult,
+    RansacVerificationResult,
+    RerankSummary,
+    SuperPointLightGlueMatcher,
+    rerank_candidates,
+    verify_matches_ransac,
+)
 from uav_geoloc.pose import (
     CandidatePoseResult,
     CandidateTile,
@@ -25,13 +35,19 @@ __version__ = "0.1.0"
 
 __all__ = [
     "CandidatePoseResult",
+    "CandidateRerankResult",
     "CandidateTile",
     "DenseMatchResult",
     "DenseMatcher",
     "DinoV2Extractor",
+    "LocalMatchResult",
+    "LocalMatcher",
     "PoseEstimate",
+    "RansacVerificationResult",
+    "RerankSummary",
     "RoMaMatcher",
     "SimilarityTransform",
+    "SuperPointLightGlueMatcher",
     "VladPCA",
     "__version__",
     "estimate_pose_from_candidates",
@@ -40,5 +56,7 @@ __all__ = [
     "fit_similarity_ransac",
     "gem_pool",
     "l2_normalize",
+    "rerank_candidates",
+    "verify_matches_ransac",
     "vlad_encode",
 ]
