@@ -12,6 +12,11 @@ from uav_geoloc.gcs_ui.engine import (
     make_offline_stub_extractor,
 )
 from uav_geoloc.gcs_ui.export import export_static_bundle
+from uav_geoloc.gcs_ui.jobs import (
+    SweepJobManager,
+    compare_runs,
+    export_experiment_config,
+)
 from uav_geoloc.gcs_ui.schema import (
     GCSArtifactPayload,
     LocalizationPayload,
@@ -43,11 +48,14 @@ __all__ = [
     "MapMetadataPayload",
     "PerturbationStepPayload",
     "RemoteHTTPBackend",
+    "SweepJobManager",
     "TileCandidatePayload",
+    "compare_runs",
     "create_gcs_server",
     "dispatch_request",
     "encode_png_bytes",
     "encode_png_data_url",
+    "export_experiment_config",
     "export_static_bundle",
     "load_experiment_artifacts",
     "load_gcs_payload",

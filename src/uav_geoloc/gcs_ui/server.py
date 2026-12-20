@@ -11,8 +11,14 @@ from typing import Any
 from uav_geoloc.data import TestSplitAccessError
 from uav_geoloc.gcs_ui.backends import BackendError, ExecutionBackend, LocalBackend
 from uav_geoloc.gcs_ui.engine import GCSSceneEngine
+from uav_geoloc.gcs_ui.jobs import (
+    SweepJobManager,
+    compare_runs,
+    export_experiment_config,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+_DEFAULT_JOB_MANAGER = SweepJobManager()
 
 
 def load_index_html() -> bytes:
@@ -40,10 +46,12 @@ def dispatch_request(
     *,
     index_html: bytes | None = None,
     backend: ExecutionBackend | None = None,
+    job_manager: SweepJobManager | None = None,
 ) -> tuple[int, str, bytes]:
     """Route a GCS HTTP request to ``(status_code, content_type, body_bytes)``."""
     path = raw_path.split("?", 1)[0]
     verb = method.upper()
+    manager = job_manager if job_manager is not None else _DEFAULT_JOB_MANAGER
 
     if verb == "GET" and path in ("/", "/index.html"):
         html = index_html if index_html is not None else load_index_html()
@@ -59,6 +67,10 @@ def dispatch_request(
             status=HTTPStatus.INTERNAL_SERVER_ERROR,
         )
 
+    active_engine: GCSSceneEngine | None = (
+        active_backend.engine if isinstance(active_backend, LocalBackend) else engine
+    )
+
     try:
         if verb == "GET":
             if path == "/api/state":
@@ -69,10 +81,24 @@ def dispatch_request(
                 return _json_response(active_backend.backend_info())
             if path == "/api/sources":
                 return _json_response({"sources": active_backend.list_sources()})
+            if path.startswith("/api/jobs/"):
+                job_id = path[len("/api/jobs/") :].strip("/")
+                job = manager.get_job(job_id) if job_id else None
+                if job is None:
+                    return _json_response(
+                        {"error": f"Job not found: {job_id}"}, status=HTTPStatus.NOT_FOUND
+                    )
+                return _json_response(job)
             return _json_response({"error": f"Not found: {path}"}, status=HTTPStatus.NOT_FOUND)
 
         if verb == "POST":
-            if path not in ("/api/localize", "/api/scene/load"):
+            if path not in (
+                "/api/localize",
+                "/api/scene/load",
+                "/api/sweep",
+                "/api/compare",
+                "/api/export-config",
+            ):
                 return _json_response({"error": f"Not found: {path}"}, status=HTTPStatus.NOT_FOUND)
             try:
                 parsed = _parse_json_object(body)
@@ -82,6 +108,41 @@ def dispatch_request(
                 )
             if path == "/api/scene/load":
                 return _json_response(active_backend.load_scene(parsed))
+            if path == "/api/export-config":
+                return _json_response(export_experiment_config(parsed))
+            if path == "/api/sweep":
+                if active_engine is None:
+                    raise ValueError("Batch sweep requires a local scene engine")
+                queued = manager.submit_sweep(
+                    active_engine,
+                    num_frames=int(parsed.get("num_frames", 12)),
+                    conditions=parsed.get("conditions"),
+                    descriptors=parsed.get("descriptors"),
+                    seed=int(parsed.get("seed", 0)),
+                    top_k=int(parsed.get("top_k", 10)),
+                    confidence_threshold=float(parsed.get("confidence_threshold", 0.0)),
+                )
+                return _json_response(queued, status=HTTPStatus.ACCEPTED)
+            if path == "/api/compare":
+                artifacts_dir = active_engine.artifacts_dir if active_engine is not None else None
+                comparison = compare_runs(
+                    run_a=parsed.get("run_a"),
+                    run_b=parsed.get("run_b"),
+                    metric=str(parsed.get("metric", "r_at_1")),
+                    artifacts_dir=artifacts_dir,
+                    success_a=parsed.get("success_a"),
+                    success_b=parsed.get("success_b"),
+                    errors_a=parsed.get("errors_a"),
+                    errors_b=parsed.get("errors_b"),
+                    success_threshold_m=(
+                        float(parsed["success_threshold_m"])
+                        if parsed.get("success_threshold_m") is not None
+                        else None
+                    ),
+                    alpha=float(parsed.get("alpha", 0.05)),
+                    tost_margin=float(parsed.get("tost_margin", 0.05)),
+                )
+                return _json_response(comparison)
             return _json_response(active_backend.localize(parsed))
 
         return _json_response(
@@ -111,6 +172,7 @@ class GCSHTTPServer(ThreadingHTTPServer):
         engine: GCSSceneEngine | None = None,
         *,
         backend: ExecutionBackend | None = None,
+        job_manager: SweepJobManager | None = None,
     ) -> None:
         if engine is None and backend is None:
             raise ValueError("Provide either engine or backend")
@@ -120,6 +182,7 @@ class GCSHTTPServer(ThreadingHTTPServer):
         self.engine: GCSSceneEngine | None = (
             self.backend.engine if isinstance(self.backend, LocalBackend) else engine
         )
+        self.job_manager = job_manager if job_manager is not None else SweepJobManager()
         self.index_html = load_index_html()
         super().__init__(server_address, _GCSRequestHandler)
 
@@ -149,6 +212,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             self.path,
             index_html=self.server.index_html,
             backend=self.server.backend,
+            job_manager=self.server.job_manager,
         )
         self._write(status, ctype, body)
 
@@ -162,6 +226,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             body=raw,
             index_html=self.server.index_html,
             backend=self.server.backend,
+            job_manager=self.server.job_manager,
         )
         self._sync_engine()
         self._write(status, ctype, body)
@@ -173,6 +238,7 @@ def create_gcs_server(
     host: str = "127.0.0.1",
     port: int = 8000,
     backend: ExecutionBackend | None = None,
+    job_manager: SweepJobManager | None = None,
 ) -> GCSHTTPServer:
     """Create a bound ``GCSHTTPServer`` ready to ``serve_forever()``."""
-    return GCSHTTPServer((host, port), engine=engine, backend=backend)
+    return GCSHTTPServer((host, port), engine=engine, backend=backend, job_manager=job_manager)
