@@ -1,0 +1,58 @@
+name: group-b-rf-sim
+seed: 42
+
+intervals_s: [1.0, 5.0, 10.0]
+snr_levels_db: [20.0, 10.0, 0.0]
+packet_loss_rates: [0.0, 0.05, 0.1, 0.2]
+
+outage_defaults:
+  num_outages: 2
+  min_duration_s: 5.0
+  max_duration_s: 15.0
+  allow_overlap: false
+
+conditions:
+  - name: interval_1s_clean
+    transmission_interval_s: 1.0
+    snr_db: null
+    packet_loss_rate: 0.0
+
+  - name: interval_5s_clean
+    transmission_interval_s: 5.0
+    snr_db: null
+    packet_loss_rate: 0.0
+
+  - name: interval_10s_clean
+    transmission_interval_s: 10.0
+    snr_db: null
+    packet_loss_rate: 0.0
+
+  - name: snr_20db
+    transmission_interval_s: 1.0
+    snr_db: 20.0
+    packet_loss_rate: 0.0
+
+  - name: snr_10db
+    transmission_interval_s: 1.0
+    snr_db: 10.0
+    packet_loss_rate: 0.0
+
+  - name: snr_0db
+    transmission_interval_s: 1.0
+    snr_db: 0.0
+    packet_loss_rate: 0.0
+
+  - name: loss_10pct
+    transmission_interval_s: 1.0
+    snr_db: 20.0
+    packet_loss_rate: 0.1
+
+  - name: outage_nominal
+    transmission_interval_s: 1.0
+    snr_db: 20.0
+    packet_loss_rate: 0.0
+    outage:
+      num_outages: 2
+      min_duration_s: 5.0
+      max_duration_s: 15.0
+      allow_overlap: false
