@@ -1,5 +1,13 @@
 """GNSS-denied UAV visual geo-localization."""
 
+from uav_geoloc.features import (
+    DinoV2Extractor,
+    VladPCA,
+    fit_kmeans,
+    gem_pool,
+    l2_normalize,
+    vlad_encode,
+)
 from uav_geoloc.pose import (
     CandidatePoseResult,
     CandidateTile,
@@ -20,11 +28,17 @@ __all__ = [
     "CandidateTile",
     "DenseMatchResult",
     "DenseMatcher",
+    "DinoV2Extractor",
     "PoseEstimate",
     "RoMaMatcher",
     "SimilarityTransform",
+    "VladPCA",
     "__version__",
     "estimate_pose_from_candidates",
     "extract_4dof_pose",
+    "fit_kmeans",
     "fit_similarity_ransac",
+    "gem_pool",
+    "l2_normalize",
+    "vlad_encode",
 ]
