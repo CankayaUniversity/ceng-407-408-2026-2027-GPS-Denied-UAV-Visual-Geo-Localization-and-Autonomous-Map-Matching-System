@@ -9,6 +9,12 @@ If your tool doesn't load skills automatically, open the file and follow it.
 | Task | Skill |
 |---|---|
 | Create an issue (title, labels, acceptance criteria, tasks, sub-issues) | `.claude/skills/create-issue/SKILL.md` |
+| Start work on an issue (blockers, `/claim`, branch, plan) | `.claude/skills/start-issue/SKILL.md` |
+| Verify locally and open a PR | `.claude/skills/open-pr/SKILL.md` |
+| Merge a PR (confirm, green CI, conflicts, squash) | `.claude/skills/merge-pr/SKILL.md` |
+| Run or add a Group A/B experiment | `.claude/skills/run-experiment/SKILL.md` |
+| Exact-value tests for geometry and statistics code | `.claude/skills/add-exact-value-test/SKILL.md` |
+| Fix a failing CI or pr-hygiene check | `.claude/skills/fix-ci-failure/SKILL.md` |
 
 - **Source of truth:** `.claude/skills/<name>/` (Claude Code format). Edit skills only there.
 - `.agents/skills/<name>/` is the **generated** Antigravity copy (frontmatter reduced to `name` and `description`).
