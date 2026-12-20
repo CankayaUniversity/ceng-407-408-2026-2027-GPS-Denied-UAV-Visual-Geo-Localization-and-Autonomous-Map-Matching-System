@@ -1,5 +1,21 @@
 """GNSS-denied UAV visual geo-localization."""
 
+from uav_geoloc.confidence import (
+    REJECTION_MESSAGE,
+    CalibrationSample,
+    ConfidenceAssessment,
+    ConfidenceCalibrationArtifact,
+    ConfidenceEstimator,
+    ConfidenceScorerConfig,
+    ConfidenceSignals,
+    OutageSample,
+    calibrate_error_radius,
+    calibrate_outage_speed_coeff,
+    compute_confidence_score,
+    compute_outage_radius,
+    predict_error_radius,
+    split_conformal_quantile,
+)
 from uav_geoloc.features import (
     DinoV2Extractor,
     VladPCA,
@@ -24,21 +40,35 @@ from uav_geoloc.pose import (
 __version__ = "0.1.0"
 
 __all__ = [
+    "REJECTION_MESSAGE",
+    "CalibrationSample",
     "CandidatePoseResult",
     "CandidateTile",
+    "ConfidenceAssessment",
+    "ConfidenceCalibrationArtifact",
+    "ConfidenceEstimator",
+    "ConfidenceScorerConfig",
+    "ConfidenceSignals",
     "DenseMatchResult",
     "DenseMatcher",
     "DinoV2Extractor",
+    "OutageSample",
     "PoseEstimate",
     "RoMaMatcher",
     "SimilarityTransform",
     "VladPCA",
     "__version__",
+    "calibrate_error_radius",
+    "calibrate_outage_speed_coeff",
+    "compute_confidence_score",
+    "compute_outage_radius",
     "estimate_pose_from_candidates",
     "extract_4dof_pose",
     "fit_kmeans",
     "fit_similarity_ransac",
     "gem_pool",
     "l2_normalize",
+    "predict_error_radius",
+    "split_conformal_quantile",
     "vlad_encode",
 ]
