@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -92,7 +92,7 @@ def save_tile_features(
         f"{_DESC_PREFIX}{name}": np.asarray(arr) for name, arr in descriptors.items()
     }
     arrays["metadata_json"] = np.array(json.dumps(dict(metadata), sort_keys=True))
-    np.savez_compressed(cache_path, **arrays)
+    np.savez_compressed(cache_path, **cast("dict[str, Any]", arrays))
     return cache_path
 
 

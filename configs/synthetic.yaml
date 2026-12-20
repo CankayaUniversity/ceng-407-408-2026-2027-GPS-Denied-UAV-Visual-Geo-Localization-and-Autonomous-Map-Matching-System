@@ -44,3 +44,14 @@ conditions:
     pitch_deg: 10.0
   - name: roll_10
     roll_deg: 10.0
+  - name: defocus_1
+    defocus_blur_sigma: 1.0
+  - name: defocus_2
+    defocus_blur_sigma: 2.0
+  - name: motion_3px
+    motion_blur_px: 3.0
+  - name: motion_7px
+    motion_blur_px: 7.0
+  - name: speed_blur_20mps
+    speed_mps: 20.0
+    exposure_s: 0.05

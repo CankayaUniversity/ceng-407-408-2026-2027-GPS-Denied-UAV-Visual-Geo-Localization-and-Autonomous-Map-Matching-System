@@ -1,0 +1,499 @@
+"""Offline structural and contract tests for the multi-tab GCS web workbench HTML."""
+
+from __future__ import annotations
+
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+from uav_geoloc.gcs_ui import (
+    GCSSceneEngine,
+    dispatch_request,
+    export_static_bundle,
+    load_index_html,
+    make_offline_stub_extractor,
+)
+
+VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+
+SVG_NS = "http://www.w3.org/2000/svg"
+
+
+class _StructureParser(HTMLParser):
+    """Strict HTML parser recording tag balance, IDs, attributes, scripts, and styles."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[str] = []
+        self.errors: list[str] = []
+        self.ids: list[str] = []
+        self.names: set[str] = set()
+        self.external_refs: list[str] = []
+        self.scripts: list[str] = []
+        self.styles: list[str] = []
+        self._in_script = False
+        self._in_style = False
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if attr_map.get("id"):
+            self.ids.append(attr_map["id"])
+        if attr_map.get("name"):
+            self.names.add(attr_map["name"])
+        if tag == "script" and "src" in attr_map:
+            self.external_refs.append(f"<script src={attr_map['src']!r}>")
+        if tag == "link" and "href" in attr_map:
+            self.external_refs.append(f"<link href={attr_map['href']!r}>")
+        if tag == "script":
+            self._in_script = True
+            self._buf = []
+        if tag == "style":
+            self._in_style = True
+            self._buf = []
+        if tag not in VOID_TAGS:
+            self.stack.append(tag)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if attr_map.get("id"):
+            self.ids.append(attr_map["id"])
+        if attr_map.get("name"):
+            self.names.add(attr_map["name"])
+        if tag == "script" and "src" in attr_map:
+            self.external_refs.append(f"<script src={attr_map['src']!r}>")
+        if tag == "link" and "href" in attr_map:
+            self.external_refs.append(f"<link href={attr_map['href']!r}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self._in_script:
+            self.scripts.append("".join(self._buf))
+            self._in_script = False
+            self._buf = []
+        if tag == "style" and self._in_style:
+            self.styles.append("".join(self._buf))
+            self._in_style = False
+            self._buf = []
+        if tag in VOID_TAGS:
+            return
+        if not self.stack:
+            self.errors.append(f"Unexpected closing tag </{tag}> with empty stack")
+            return
+        top = self.stack.pop()
+        if top != tag:
+            self.errors.append(f"Mismatched closing tag </{tag}> (expected </{top}>)")
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script or self._in_style:
+            self._buf.append(data)
+
+
+def _parse_index() -> tuple[str, _StructureParser]:
+    html = load_index_html().decode("utf-8")
+    parser = _StructureParser()
+    parser.feed(html)
+    parser.close()
+    return html, parser
+
+
+def _check_js_delimiters(source: str) -> list[str]:
+    """Check balanced {}, (), [] ignoring comments, strings, regexes, and template literals."""
+    stack: list[str] = []
+    pairs = {")": "(", "]": "[", "}": "{"}
+    regex_prev = frozenset("(=:,[!&|?{};")
+    errors: list[str] = []
+    i = 0
+    n = len(source)
+    last_sig = ""
+
+    def _consume_template(start: int) -> int:
+        pos = start
+        while pos < n:
+            if source[pos] == "\\":
+                pos += 2
+                continue
+            if source[pos] == "$" and pos + 1 < n and source[pos + 1] == "{":
+                stack.append("${")
+                return pos + 2
+            if source[pos] == "`":
+                return pos + 1
+            pos += 1
+        return pos
+
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+
+        # Line comment
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        # Block comment
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (source[i] == "*" and source[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        # Regex literal (heuristic for expression-start positions)
+        if ch == "/" and last_sig in regex_prev:
+            i += 1
+            in_class = False
+            while i < n:
+                if source[i] == "\\":
+                    i += 2
+                    continue
+                if source[i] == "[":
+                    in_class = True
+                elif source[i] == "]":
+                    in_class = False
+                elif source[i] == "/" and not in_class:
+                    i += 1
+                    break
+                i += 1
+            last_sig = "r"
+            continue
+        # Single or double quoted string
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            while i < n:
+                if source[i] == "\\":
+                    i += 2
+                    continue
+                if source[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            last_sig = "s"
+            continue
+        # Template literal
+        if ch == "`":
+            i = _consume_template(i + 1)
+            last_sig = "s"
+            continue
+
+        if ch in "([{":
+            stack.append(ch)
+            last_sig = ch
+        elif ch in ")]}":
+            if not stack:
+                errors.append(f"Unmatched closing {ch!r} at offset {i}")
+            else:
+                top = stack.pop()
+                expected = "{" if top == "${" else top
+                if expected != pairs[ch]:
+                    errors.append(f"Mismatched {ch!r} vs {top!r} at offset {i}")
+                elif top == "${":
+                    i = _consume_template(i + 1)
+                    last_sig = "s"
+                    continue
+            last_sig = ch
+        elif not ch.isspace():
+            last_sig = ch
+        i += 1
+
+    if stack:
+        errors.append(f"Unclosed delimiters at EOF: {stack!r}")
+    return errors
+
+
+def test_index_html_balanced_markup_and_unique_ids() -> None:
+    html, parser = _parse_index()
+    assert html.lower().startswith("<!doctype html>")
+    assert not parser.errors, f"HTML errors: {parser.errors}"
+    assert not parser.stack, f"Unclosed tags: {parser.stack}"
+    assert len(parser.styles) == 1
+    assert len(parser.scripts) == 1
+
+    duplicates = sorted({el_id for el_id in parser.ids if parser.ids.count(el_id) > 1})
+    assert not duplicates, f"Duplicate element IDs found: {duplicates}"
+
+
+def test_index_html_has_balanced_js_delimiters() -> None:
+    _, parser = _parse_index()
+    assert len(parser.scripts) == 1
+    errors = _check_js_delimiters(parser.scripts[0])
+    assert not errors, f"JS delimiter errors: {errors}"
+
+
+def test_index_html_zero_external_cdn_dependencies() -> None:
+    html, parser = _parse_index()
+    assert not parser.external_refs, f"External tags forbidden: {parser.external_refs}"
+    assert "@import" not in parser.styles[0].lower()
+
+    # Check every http:// or https:// literal; only the SVG XML namespace is allowed.
+    urls = re.findall(r"https?://[^\s\"'<>)+]+", html)
+    disallowed = [u for u in urls if u != SVG_NS]
+    assert not disallowed, f"Disallowed external URLs found: {disallowed}"
+
+
+def test_index_html_preserves_static_export_compatibility(tmp_path: Path) -> None:
+    html, _ = _parse_index()
+    for token in (
+        "UAV Visual Geo-Localization",
+        "./demo_data.json",
+        "/api/state",
+        "Static Snapshot",
+        "sample_points",
+        "query_images",
+        "tile_images",
+        "scenarios",
+    ):
+        assert token in html, f"Missing static compatibility token: {token!r}"
+
+    engine = GCSSceneEngine.from_synthetic(
+        map_size=300,
+        altitude_m=40.0,
+        fov_deg=70.0,
+        seed=0,
+        extractor=make_offline_stub_extractor(),
+    )
+    out_dir = export_static_bundle(
+        engine,
+        tmp_path / "web",
+        num_points=2,
+        descriptors=("cls", "gem"),
+        heading_errors_deg=(0.0, 10.0),
+        search_radii_m=(None, 100.0),
+        seed=1,
+    )
+    exported = (out_dir / "index.html").read_text(encoding="utf-8")
+    assert exported == html
+
+
+def test_index_html_declares_required_tabs_and_header_elements() -> None:
+    html, parser = _parse_index()
+    ids = set(parser.ids)
+
+    required_ids = {
+        "badge-mode",
+        "badge-backend",
+        "badge-map",
+        "badge-crs",
+        "badge-tiles",
+        "badge-model",
+        "ctrl-source",
+        "ctrl-source-split",
+        "ctrl-source-stub",
+        "badge-latency",
+        "status-latency",
+        "btn-load-scene",
+        "tab-inspector",
+        "tab-sweep",
+        "panel-inspector",
+        "panel-sweep",
+    }
+    missing = sorted(required_ids - ids)
+    assert not missing, f"Missing header/tab element IDs: {missing}"
+    assert "Single-Query Inspector" in html
+    assert "Batch Sweep &amp; Colab Runs" in html or "Batch Sweep & Colab Runs" in html
+    assert "Local CPU" in html
+    assert "Colab Remote" in html
+
+
+def test_index_html_declares_inspector_controls_and_perturbation_strip() -> None:
+    html, parser = _parse_index()
+    ids = set(parser.ids)
+
+    required_ids = {
+        "map-stage",
+        "map-img",
+        "map-svg",
+        "btn-random",
+        "btn-rerun",
+        "btn-reset",
+        "ctrl-desc",
+        "ctrl-top-k",
+        "ctrl-stage3",
+        "ctrl-stage4",
+        "ctrl-thresh",
+        "ctrl-rotation-mode",
+        "ctrl-rotation-deg",
+        "ctrl-heading-err",
+        "ctrl-alt-err",
+        "ctrl-pitch",
+        "ctrl-roll",
+        "ctrl-defocus",
+        "ctrl-motion-mode",
+        "ctrl-motion-px",
+        "ctrl-motion-angle",
+        "ctrl-speed",
+        "ctrl-exposure",
+        "ctrl-bright",
+        "ctrl-snr",
+        "ctrl-noise",
+        "ctrl-packet-loss",
+        "ctrl-radius",
+        "ctrl-frames-since-fix",
+        "ctrl-tx-interval",
+        "ctrl-max-speed",
+        "effective-radius-preview",
+        "perturbation-strip",
+        "strip-original",
+        "strip-manipulated",
+        "manipulated-tag",
+        "img-query",
+        "img-aligned",
+        "tiles-grid",
+        "kpi-err",
+        "kpi-conf",
+        "kpi-rad",
+        "kpi-alt",
+        "kpi-hdg",
+        "kpi-utm",
+        "kpi-eff-r",
+        "kpi-inliers",
+        "kpi-packet",
+    }
+    missing = sorted(required_ids - ids)
+    assert not missing, f"Missing inspector element IDs: {missing}"
+
+    required_names = {
+        "descriptor",
+        "top_k",
+        "stage3_matcher",
+        "stage4_pose",
+        "confidence_threshold",
+        "heading_deg",
+        "heading_error_deg",
+        "altitude_error_m",
+        "pitch_deg",
+        "roll_deg",
+        "defocus_blur_sigma",
+        "motion_blur_px",
+        "motion_blur_angle_deg",
+        "speed_mps",
+        "exposure_s",
+        "brightness_gain",
+        "snr_db",
+        "noise_sigma",
+        "packet_loss_prob",
+        "search_radius_m",
+        "frames_since_fix",
+        "transmission_interval_s",
+        "max_speed_mps",
+    }
+    missing_names = sorted(required_names - parser.names)
+    assert not missing_names, f"Missing form control name attributes: {missing_names}"
+
+    # Verify optional Stage 3/4 selector values
+    for val in ("superpoint_lightglue", "loftr", "roma"):
+        assert val in html, f"Missing stage selector option: {val!r}"
+
+    # Verify 2-card Original vs Manipulated query comparison labels
+    for label in ("Original", "Manipulated"):
+        assert label in html, f"Missing query comparison label: {label!r}"
+
+
+def test_index_html_declares_sweep_comparison_and_export_panels() -> None:
+    html, parser = _parse_index()
+    ids = set(parser.ids)
+
+    required_ids = {
+        "sweep-num-frames",
+        "sweep-seed",
+        "btn-run-sweep",
+        "sweep-status",
+        "sweep-progress-bar",
+        "sweep-progress-text",
+        "sweep-results-tbody",
+        "coverage-svg",
+        "artifacts-section",
+        "artifacts-tbody",
+        "compare-run-a",
+        "compare-run-b",
+        "compare-metric",
+        "btn-compare",
+        "compare-results",
+        "btn-export-config",
+        "export-yaml",
+        "export-colab-cmd",
+        "export-local-cmd",
+        "btn-copy-yaml",
+        "btn-copy-colab",
+        "btn-copy-local",
+    }
+    missing = sorted(required_ids - ids)
+    assert not missing, f"Missing sweep/compare/export element IDs: {missing}"
+
+    for token in (
+        "R@1",
+        "R@5",
+        "R@10",
+        "5 m",
+        "10 m",
+        "25 m",
+        "50 m",
+        "Wilson",
+        "McNemar",
+        "Wilcoxon",
+        "Holm",
+        "TOST",
+        "scripts/colab_run.py",
+    ):
+        assert token in html, f"Missing Batch Sweep / Stats / Export label: {token!r}"
+
+
+def test_index_html_binds_all_shared_api_endpoints() -> None:
+    html, _ = _parse_index()
+    endpoints = (
+        "/api/state",
+        "/api/backend",
+        "/api/sources",
+        "/api/scene/load",
+        "/api/localize",
+        "/api/sweep",
+        "/api/jobs/",
+        "/api/compare",
+        "/api/export-config",
+    )
+    for ep in endpoints:
+        assert ep in html, f"Missing API endpoint binding: {ep!r}"
+
+
+def test_index_html_served_by_dispatch_request() -> None:
+    engine = GCSSceneEngine.from_synthetic(
+        map_size=300,
+        altitude_m=40.0,
+        fov_deg=70.0,
+        seed=0,
+        extractor=make_offline_stub_extractor(),
+    )
+    status, ctype, body = dispatch_request(engine, "GET", "/")
+    assert status == 200
+    assert "text/html" in ctype
+    assert body == load_index_html()
+
+
+def test_index_html_declares_toggleable_manipulation_cards() -> None:
+    _html, parser = _parse_index()
+    ids = set(parser.ids)
+    keys = ("rotation", "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms")
+    required = {"manipulations-section", "manipulations-active-count"}
+    for key in keys:
+        required.add(f"card-{key}")
+        required.add(f"toggle-{key}")
+        required.add(f"summary-{key}")
+        required.add(f"config-{key}")
+    missing = sorted(required - ids)
+    assert not missing, f"Missing manipulation toggle card IDs: {missing}"

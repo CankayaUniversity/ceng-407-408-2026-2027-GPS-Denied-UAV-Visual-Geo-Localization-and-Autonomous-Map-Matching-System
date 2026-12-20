@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>UAV Visual Geo-Localization — GCS Viewer</title>
+  <title>UAV Visual Geo-Localization — GCS Workbench</title>
   <style>
     :root {
       --bg: #0b1120;
       --panel: #111827;
       --card: #182235;
+      --card-alt: #131c2e;
       --border: #26334d;
       --text: #e5edf8;
       --muted: #94a3b8;
@@ -16,7 +17,9 @@
       --red: #f43f5e;
       --cyan: #38bdf8;
       --amber: #f59e0b;
+      --purple: #a78bfa;
       --accent: #2563eb;
+      --accent-hover: #1d4ed8;
     }
     * { box-sizing: border-box; }
     body {
@@ -25,16 +28,22 @@
       background: var(--bg);
       color: var(--text);
       line-height: 1.4;
+      font-size: 13px;
     }
     header {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .header-top {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 12px 20px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
     }
     .brand {
       display: flex;
@@ -50,35 +59,129 @@
       border-radius: 50%;
       background: var(--green);
       box-shadow: 0 0 10px var(--green);
+      flex-shrink: 0;
+    }
+    .dot-live.static {
+      background: var(--amber);
+      box-shadow: 0 0 10px var(--amber);
     }
     .badges {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 7px;
     }
     .badge {
       padding: 4px 10px;
       border-radius: 999px;
-      font-size: 12px;
+      font-size: 11px;
       background: var(--card);
       border: 1px solid var(--border);
       color: var(--muted);
+      white-space: nowrap;
     }
     .badge strong { color: var(--text); }
-    .badge.scope { border-color: #334155; color: var(--cyan); }
     .badge.mode-static { border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
+    .badge.backend-colab { border-color: rgba(167, 139, 250, 0.6); color: #ddd6fe; }
+    .badge.backend-cuda { border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
+    .badge.backend-cpu { border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
 
-    main {
-      display: grid;
-      grid-template-columns: minmax(420px, 1.45fr) minmax(360px, 1fr);
-      gap: 16px;
-      padding: 16px 20px 24px;
-      max-width: 1600px;
+    .source-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      background: var(--card-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .source-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .source-group label { font-weight: 600; white-space: nowrap; }
+    .source-bar select,
+    .source-bar input[type="text"],
+    .source-bar input[type="number"] {
+      width: auto;
+      min-width: 110px;
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    .source-params {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .source-hint {
+      font-size: 11px;
+      color: #fda4af;
+      margin-left: auto;
+      max-width: 440px;
+    }
+
+    .tab-bar {
+      display: flex;
+      gap: 6px;
+      padding: 10px 20px 0;
+      max-width: 1680px;
+      margin: 0 auto;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      flex: 0 0 auto;
+      padding: 9px 18px;
+      border-radius: 10px 10px 0 0;
+      border: 1px solid transparent;
+      border-bottom: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.03); }
+    .tab-btn[aria-selected="true"] {
+      background: var(--panel);
+      color: var(--cyan);
+      border-color: var(--border);
+      position: relative;
+      top: 1px;
+      padding-bottom: 10px;
+    }
+
+    .tab-panel {
+      display: none;
+      padding: 16px 20px 28px;
+      max-width: 1680px;
       margin: 0 auto;
     }
-    @media (max-width: 1020px) {
-      main { grid-template-columns: 1fr; }
+    .tab-panel.active { display: block; }
+
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: minmax(440px, 1.42fr) minmax(380px, 1fr);
+      gap: 16px;
+      align-items: start;
     }
+    @media (max-width: 1080px) {
+      .inspector-grid { grid-template-columns: 1fr; }
+    }
+
+    .sweep-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      .sweep-grid { grid-template-columns: 1fr; }
+    }
+    .span-2 { grid-column: 1 / -1; }
 
     .panel {
       background: var(--panel);
@@ -91,10 +194,12 @@
     }
     .panel-title {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      font-size: 13px;
-      font-weight: 600;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.6px;
       color: var(--muted);
@@ -125,101 +230,292 @@
     .legend {
       display: flex;
       flex-wrap: wrap;
-      gap: 14px;
-      font-size: 12px;
+      gap: 12px;
+      font-size: 11px;
       color: var(--muted);
     }
-    .legend-item { display: flex; align-items: center; gap: 6px; }
+    .legend-item { display: flex; align-items: center; gap: 5px; }
     .swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+    .strip-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 560px) {
+      .strip-grid { grid-template-columns: 1fr; }
+    }
+    .strip-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .strip-card.highlight { border-color: rgba(56, 189, 248, 0.7); }
+    .strip-card img {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      object-fit: cover;
+      border-radius: 5px;
+      background: #060912;
+      display: block;
+    }
+    .strip-step {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+    }
+    .strip-step strong { color: var(--text); font-size: 10px; }
 
     .status-banner {
       padding: 10px 14px;
       border-radius: 8px;
       font-weight: 700;
-      font-size: 13px;
+      font-size: 12px;
       letter-spacing: 0.4px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       background: var(--card);
       border: 1px solid var(--border);
-    }
-    .status-banner.ok {
-      background: rgba(16, 185, 129, 0.14);
-      border-color: rgba(16, 185, 129, 0.5);
-      color: #6ee7b7;
     }
     .status-banner.rejected {
       background: rgba(244, 63, 94, 0.14);
       border-color: rgba(244, 63, 94, 0.55);
       color: #fda4af;
     }
-    .status-banner.busy {
-      background: rgba(56, 189, 248, 0.12);
-      border-color: rgba(56, 189, 248, 0.45);
-      color: #7dd3fc;
-    }
 
-    .controls {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+    .control-group {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .group-header {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--cyan);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .group-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 10px;
+    }
+    .manip-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .manip-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .manip-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .manip-card.enabled {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(24, 34, 53, 0.96);
+    }
+    .manip-card.disabled { opacity: 0.45; }
+    .manip-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 11px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .manip-card.disabled .manip-head { cursor: not-allowed; }
+    .manip-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .manip-card:not(.enabled) .manip-toggle { color: var(--muted); }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 32px;
+      height: 18px;
+      flex: 0 0 32px;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .switch-track::before {
+      content: "";
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: #94a3b8;
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .switch input:checked + .switch-track {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--cyan);
+    }
+    .switch input:checked + .switch-track::before {
+      transform: translateX(14px);
+      background: var(--cyan);
+    }
+    .switch input:focus-visible + .switch-track {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+    .manip-summary {
+      font-size: 10px;
+      font-family: ui-monospace, monospace;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .manip-summary.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+    }
+    .manip-body {
+      padding: 9px 11px 11px;
+      border-top: 1px solid rgba(38, 51, 77, 0.85);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .manip-count {
+      font-size: 10px;
+      font-family: ui-monospace, monospace;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .manip-count.has-active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
     }
     .field {
       display: flex;
       flex-direction: column;
-      gap: 4px;
-      font-size: 12px;
+      gap: 3px;
+      font-size: 11px;
       color: var(--muted);
     }
     .field.disabled { opacity: 0.45; }
     .field label {
       display: flex;
       justify-content: space-between;
+      gap: 4px;
       font-weight: 600;
     }
     .field label span { color: var(--text); font-family: ui-monospace, monospace; }
-    select, input[type="range"] {
+    select,
+    input[type="text"],
+    input[type="number"],
+    input[type="range"] {
       width: 100%;
       accent-color: var(--cyan);
     }
-    select {
+    select,
+    input[type="text"],
+    input[type="number"] {
       background: var(--panel);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 6px 8px;
-      font-size: 13px;
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    input[type="checkbox"] { accent-color: var(--cyan); }
+    .check-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .check-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
     }
 
     .btn-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
     }
     button {
       flex: 1;
-      padding: 9px 12px;
+      min-width: 100px;
+      padding: 8px 12px;
       border-radius: 8px;
       border: 1px solid transparent;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      transition: transform 0.06s ease, opacity 0.15s ease;
+      transition: transform 0.06s ease, opacity 0.15s ease, background 0.15s ease;
     }
     button:active { transform: translateY(1px); }
-    button:disabled { opacity: 0.5; cursor: wait; }
-    .btn-primary {
-      background: var(--accent);
-      color: #ffffff;
-    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #ffffff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
     .btn-secondary {
       background: var(--card);
       color: var(--text);
       border-color: var(--border);
+    }
+    .btn-compact {
+      flex: 0 0 auto;
+      min-width: auto;
+      padding: 5px 10px;
+      font-size: 11px;
     }
 
     .kpi-grid {
@@ -231,21 +527,16 @@
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 8px 10px;
+      padding: 7px 9px;
     }
-    .kpi .k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .kpi .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
     .kpi .v {
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 700;
       font-family: ui-monospace, monospace;
       margin-top: 2px;
     }
 
-    .thumb-pair {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
     .thumb-triple {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -255,10 +546,10 @@
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 8px;
+      padding: 7px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
     }
     .thumb-card.rank-1 { border-color: rgba(56, 189, 248, 0.75); }
     .thumb-card img {
@@ -271,143 +562,721 @@
     .thumb-meta {
       display: flex;
       justify-content: space-between;
-      font-size: 11px;
+      font-size: 10px;
       color: var(--muted);
       font-family: ui-monospace, monospace;
     }
     .thumb-meta strong { color: var(--text); }
 
+    .progress-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .progress-track {
+      height: 10px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--cyan));
+      transition: width 0.2s ease;
+    }
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+    }
+
+    .chart-box {
+      background: #060912;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+    .chart-box svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+    }
+    .stat-card h4 {
+      margin: 0 0 4px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--cyan);
+    }
+    .stat-card .stat-body {
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      color: var(--text);
+      white-space: pre-wrap;
+    }
+
+    .export-block {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .export-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    pre.code-out {
+      margin: 0;
+      padding: 10px;
+      border-radius: 8px;
+      background: #060912;
+      border: 1px solid var(--border);
+      color: #dbeafe;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+      overflow-x: auto;
+      max-height: 280px;
+      white-space: pre;
+    }
+
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12px;
+      font-size: 11px;
       font-family: ui-monospace, monospace;
     }
     th, td {
       padding: 6px 8px;
       border-bottom: 1px solid var(--border);
       text-align: left;
+      white-space: nowrap;
     }
     th { color: var(--muted); font-weight: 600; }
-    .hint { font-size: 12px; color: var(--muted); margin: 0; }
+    .hint { font-size: 11px; color: var(--muted); margin: 0; }
+    .pill-warn {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fcd34d;
+    }
+    .pill-ok {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #6ee7b7;
+    }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
   <header>
-    <div class="brand">
-      <span class="dot-live"></span>
-      <span>UAV Visual Geo-Localization &mdash; GCS Viewer</span>
+    <div class="header-top">
+      <div class="brand">
+        <span class="dot-live" id="status-dot"></span>
+        <span>UAV Visual Geo-Localization &mdash; GCS Workbench</span>
+      </div>
+      <div class="badges">
+        <span class="badge">Map: <strong id="badge-map">loading...</strong></span>
+        <span class="badge">CRS: <strong id="badge-crs">&mdash;</strong></span>
+        <span class="badge">Tiles: <strong id="badge-tiles">&mdash;</strong></span>
+        <span class="badge">Model: <strong id="badge-model">&mdash;</strong></span>
+        <span class="badge" id="badge-backend">Backend: <strong>Detecting...</strong></span>
+        <span class="badge" id="badge-mode">Mode: <strong>detecting...</strong></span>
+        <span class="badge" id="badge-latency">Latency: <strong id="status-latency">&mdash;</strong></span>
+      </div>
     </div>
-    <div class="badges">
-      <span class="badge">Map: <strong id="badge-map">loading...</strong></span>
-      <span class="badge">CRS: <strong id="badge-crs">&mdash;</strong></span>
-      <span class="badge">Tiles: <strong id="badge-tiles">&mdash;</strong></span>
-      <span class="badge">Model: <strong id="badge-model">&mdash;</strong></span>
-      <span class="badge" id="badge-mode">Mode: <strong>detecting...</strong></span>
-      <span class="badge scope">Visualization Only &middot; No Flight Control</span>
+
+    <div class="source-bar">
+      <div class="source-group">
+        <label for="ctrl-source">Data Source</label>
+        <select id="ctrl-source" name="source">
+          <option value="synthetic">synthetic [READY]</option>
+        </select>
+      </div>
+      <div class="source-group">
+        <label for="ctrl-source-split">Split</label>
+        <select id="ctrl-source-split" name="split">
+          <option value="dev">dev</option>
+          <option value="val">val</option>
+        </select>
+      </div>
+      <div class="source-params" id="source-params-synthetic">
+        <div class="source-group">
+          <label for="ctrl-map-size">Map px</label>
+          <input id="ctrl-map-size" type="number" min="300" max="2400" step="100" value="900" style="width:76px;min-width:76px;" />
+        </div>
+        <div class="source-group">
+          <label for="ctrl-altitude">Alt m</label>
+          <input id="ctrl-altitude" type="number" min="20" max="300" step="10" value="80" style="width:68px;min-width:68px;" />
+        </div>
+        <div class="source-group">
+          <label for="ctrl-scene-seed">Seed</label>
+          <input id="ctrl-scene-seed" type="number" min="0" max="9999" step="1" value="0" style="width:68px;min-width:68px;" />
+        </div>
+      </div>
+      <div class="source-params hidden" id="source-params-geotiff">
+        <div class="source-group">
+          <label for="ctrl-map-path">Map TIF</label>
+          <input id="ctrl-map-path" type="text" placeholder="data/map.tif" style="width:150px;" />
+        </div>
+        <div class="source-group">
+          <label for="ctrl-features-path">Features NPZ</label>
+          <input id="ctrl-features-path" type="text" placeholder="data/tiles.npz" style="width:150px;" />
+        </div>
+      </div>
+      <label class="check-inline" for="ctrl-source-stub">
+        <input id="ctrl-source-stub" type="checkbox" checked />
+        <span>Stub extractor</span>
+      </label>
+      <button id="btn-load-scene" class="btn-primary btn-compact" type="button">Load Scene</button>
+      <span id="source-error" class="source-hint hidden"></span>
     </div>
   </header>
 
+  <nav class="tab-bar" role="tablist" aria-label="GCS Workbench Views">
+    <button id="tab-inspector" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-inspector">
+      Single-Query Inspector
+    </button>
+    <button id="tab-sweep" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-sweep">
+      Batch Sweep &amp; Colab Runs
+    </button>
+  </nav>
+
   <main>
-    <section class="panel">
-      <div class="panel-title">
-        <span>Reference Map Overlay</span>
-        <span id="map-hint">Click anywhere on the map to run localization</span>
-      </div>
-      <div class="map-stage" id="map-stage">
-        <img id="map-img" alt="Reference satellite/synthetic map" />
-        <svg id="map-svg"></svg>
-      </div>
-      <div class="legend">
-        <span class="legend-item"><span class="swatch" style="background:#10b981;border-radius:50%"></span>Ground Truth + Heading</span>
-        <span class="legend-item"><span class="swatch" style="background:#f43f5e;border-radius:50%"></span>Estimated Position</span>
-        <span class="legend-item"><span class="swatch" style="background:rgba(245,158,11,0.35);border:1px solid #f59e0b;border-radius:50%"></span>90% Uncertainty Preview</span>
-        <span class="legend-item"><span class="swatch" style="background:transparent;border:2px dashed #38bdf8;border-radius:50%"></span>Search Radius R</span>
-        <span class="legend-item"><span class="swatch" style="background:transparent;border:2px solid #38bdf8"></span>Top-1 Tile</span>
-      </div>
-      <div id="artifacts-section" style="display:none; margin-top:6px;">
-        <div class="panel-title" style="margin-bottom:6px;">
-          <span>Saved Experiment Artifacts</span>
-          <span id="artifacts-meta"></span>
+    <section id="panel-inspector" class="tab-panel active" role="tabpanel" aria-labelledby="tab-inspector">
+      <div class="inspector-grid">
+        <div class="panel">
+          <div class="panel-title">
+            <span>Reference Map Overlay</span>
+            <span id="map-hint">Click anywhere on the map to run localization</span>
+          </div>
+          <div class="map-stage" id="map-stage">
+            <img id="map-img" alt="Reference satellite or synthetic map" />
+            <svg id="map-svg"></svg>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><span class="swatch" style="background:#10b981;border-radius:50%"></span>GT Pose + Footprint</span>
+            <span class="legend-item"><span class="swatch" style="background:#f43f5e;border-radius:50%"></span>Predicted 4-DoF Pose</span>
+            <span class="legend-item"><span class="swatch" style="background:rgba(245,158,11,0.35);border:1px solid #f59e0b;border-radius:50%"></span>90% Error Circle</span>
+            <span class="legend-item"><span class="swatch" style="background:transparent;border:2px dashed #38bdf8;border-radius:50%"></span>Prior + Search Radius R</span>
+            <span class="legend-item"><span class="swatch" style="background:transparent;border:2px solid #38bdf8"></span>Top-K Candidate Tiles</span>
+          </div>
+
+          <div class="panel-title" style="margin-top:4px;">
+            <span>Query Frame Comparison</span>
+            <span id="strip-meta">Original vs Manipulated (Pipeline Input)</span>
+          </div>
+          <div class="strip-grid" id="perturbation-strip">
+            <div class="strip-card" id="strip-original">
+              <div class="strip-step"><strong>Original UAV Frame</strong><span>Raw Nadir</span></div>
+              <img id="img-query" alt="Original raw UAV frame" />
+            </div>
+            <div class="strip-card highlight" id="strip-manipulated">
+              <div class="strip-step"><strong>Manipulated Query</strong><span id="manipulated-tag">North-Aligned</span></div>
+              <img id="img-aligned" alt="Manipulated query frame entering pipeline" />
+            </div>
+          </div>
+
+          <div class="panel-title" style="margin-top:4px;">
+            <span>Top-K Retrieved Map Tiles</span>
+            <span id="stage-details">Stage 2 Retrieval</span>
+          </div>
+          <div class="thumb-triple" id="tiles-grid">
+            <p class="hint" style="grid-column:1/-1;">Run a query to inspect Top-K candidate tiles.</p>
+          </div>
         </div>
-        <div style="overflow-x:auto;">
-          <table>
-            <thead>
-              <tr><th>Condition</th><th>Desc</th><th>R@1</th><th>R@5</th><th>Queries</th></tr>
-            </thead>
-            <tbody id="artifacts-tbody"></tbody>
-          </table>
+
+        <div class="panel">
+          <div id="localize-error" class="status-banner rejected hidden"></div>
+
+          <div class="btn-row">
+            <button id="btn-random" class="btn-primary" type="button">Random UAV Frame</button>
+            <button id="btn-rerun" class="btn-secondary" type="button">Re-run Point</button>
+            <button id="btn-reset" class="btn-secondary btn-compact" type="button">Reset</button>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi"><div class="k">Horiz. Error</div><div class="v" id="kpi-err">&mdash;</div></div>
+            <div class="kpi"><div class="k">Confidence</div><div class="v" id="kpi-conf">&mdash;</div></div>
+            <div class="kpi"><div class="k">90% Error Radius</div><div class="v" id="kpi-rad">&mdash;</div></div>
+            <div class="kpi"><div class="k">Altitude</div><div class="v" id="kpi-alt">&mdash;</div></div>
+            <div class="kpi"><div class="k">Heading (Est/GT)</div><div class="v" id="kpi-hdg">&mdash;</div></div>
+            <div class="kpi"><div class="k">Pred UTM (E, N)</div><div class="v" id="kpi-utm" style="font-size:11px;">&mdash;</div></div>
+            <div class="kpi"><div class="k">Effective R</div><div class="v" id="kpi-eff-r">&mdash;</div></div>
+            <div class="kpi"><div class="k">Stage 3 Inliers</div><div class="v" id="kpi-inliers">&mdash;</div></div>
+            <div class="kpi"><div class="k">Packet Link</div><div class="v" id="kpi-packet">&mdash;</div></div>
+          </div>
+
+          <div class="control-group">
+            <div class="group-header">
+              <span>Pipeline Stages (2 &ndash; 4)</span>
+              <span id="effective-radius-preview" style="color:var(--muted);font-family:ui-monospace,monospace;">R: full map</span>
+            </div>
+            <div class="group-grid">
+              <div class="field">
+                <label for="ctrl-desc">Descriptor</label>
+                <select id="ctrl-desc" name="descriptor"></select>
+              </div>
+              <div class="field">
+                <label for="ctrl-top-k">Top-K <span id="val-top-k">3</span></label>
+                <input id="ctrl-top-k" name="top_k" type="range" min="1" max="10" step="1" value="3" />
+              </div>
+              <div class="field">
+                <label for="ctrl-radius">Search Radius R</label>
+                <select id="ctrl-radius" name="search_radius_m">
+                  <option value="">Full Map (No Prior)</option>
+                  <option value="500">500 m</option>
+                  <option value="250">250 m</option>
+                  <option value="100">100 m</option>
+                </select>
+              </div>
+              <div class="field" id="field-stage3">
+                <label for="ctrl-stage3">Stage 3 Matcher</label>
+                <select id="ctrl-stage3" name="stage3_matcher">
+                  <option value="none">none</option>
+                  <option value="stub">stub</option>
+                  <option value="superpoint_lightglue">superpoint_lightglue</option>
+                  <option value="loftr">loftr</option>
+                </select>
+              </div>
+              <div class="field" id="field-stage4">
+                <label for="ctrl-stage4">Stage 4 Pose</label>
+                <select id="ctrl-stage4" name="stage4_pose">
+                  <option value="none">none</option>
+                  <option value="stub">stub</option>
+                  <option value="roma">roma</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ctrl-thresh">Reject Confidence Threshold <span id="val-thresh">0.00</span></label>
+                <input id="ctrl-thresh" name="confidence_threshold" type="range" min="0.0" max="0.95" step="0.05" value="0.0" />
+              </div>
+            </div>
+          </div>
+
+          <div class="manip-section" id="manipulations-section">
+            <div class="group-header">
+              <span>Camera &amp; RF Manipulations</span>
+              <span id="manipulations-active-count" class="manip-count">0 active</span>
+            </div>
+            <p class="hint">Toggle any manipulation on to reveal its settings and apply it to the current query.</p>
+            <div class="manip-list">
+              <div class="manip-card" id="card-rotation">
+                <label class="manip-head" for="toggle-rotation">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-rotation" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>UAV Flight Rotation</span>
+                  </span>
+                  <span class="manip-summary" id="summary-rotation">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-rotation">
+                  <div class="group-grid">
+                    <div class="field">
+                      <label for="ctrl-rotation-mode">Rotation Mode</label>
+                      <select id="ctrl-rotation-mode">
+                        <option value="random">Random (0&deg;&ndash;360&deg;)</option>
+                        <option value="manual">Manual Angle</option>
+                      </select>
+                    </div>
+                    <div class="field hidden" id="field-rotation-deg">
+                      <label for="ctrl-rotation-deg">UAV Heading <span id="val-rotation-deg">45&deg;</span></label>
+                      <input id="ctrl-rotation-deg" name="heading_deg" type="range" min="0" max="355" step="5" value="45" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="manip-card" id="card-heading">
+                <label class="manip-head" for="toggle-heading">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-heading" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Yaw Heading Error</span>
+                  </span>
+                  <span class="manip-summary" id="summary-heading">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-heading">
+                  <div class="field">
+                    <label for="ctrl-heading-err">Yaw Heading Error <span id="val-heading-err">0&deg;</span></label>
+                    <input id="ctrl-heading-err" name="heading_error_deg" type="range" min="0" max="45" step="5" value="0" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="manip-card" id="card-tilt">
+                <label class="manip-head" for="toggle-tilt">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-tilt" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Gimbal Tilt (Pitch / Roll)</span>
+                  </span>
+                  <span class="manip-summary" id="summary-tilt">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-tilt">
+                  <div class="group-grid">
+                    <div class="field" id="field-pitch">
+                      <label for="ctrl-pitch">Pitch Tilt <span id="val-pitch">0&deg;</span></label>
+                      <input id="ctrl-pitch" name="pitch_deg" type="range" min="-30" max="30" step="1" value="0" />
+                    </div>
+                    <div class="field" id="field-roll">
+                      <label for="ctrl-roll">Roll Tilt <span id="val-roll">0&deg;</span></label>
+                      <input id="ctrl-roll" name="roll_deg" type="range" min="-30" max="30" step="1" value="0" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="manip-card" id="card-alt">
+                <label class="manip-head" for="toggle-alt">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-alt" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Barometric Altitude Error</span>
+                  </span>
+                  <span class="manip-summary" id="summary-alt">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-alt">
+                  <div class="field" id="field-alt-err">
+                    <label for="ctrl-alt-err">Baro Altitude Error <span id="val-alt-err">0 m</span></label>
+                    <input id="ctrl-alt-err" name="altitude_error_m" type="range" min="-30" max="30" step="1" value="0" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="manip-card" id="card-defocus">
+                <label class="manip-head" for="toggle-defocus">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-defocus" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Gaussian Defocus Blur</span>
+                  </span>
+                  <span class="manip-summary" id="summary-defocus">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-defocus">
+                  <div class="field" id="field-defocus">
+                    <label for="ctrl-defocus">Defocus Blur (&sigma;) <span id="val-defocus">0.00</span></label>
+                    <input id="ctrl-defocus" name="defocus_blur_sigma" type="range" min="0" max="5" step="0.25" value="0" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="manip-card" id="card-motion">
+                <label class="manip-head" for="toggle-motion">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-motion" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Forward Motion Blur</span>
+                  </span>
+                  <span class="manip-summary" id="summary-motion">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-motion">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <span class="hint">Blur mode</span>
+                    <select id="ctrl-motion-mode" style="width:auto;padding:2px 6px;font-size:11px;">
+                      <option value="px">Motion: px</option>
+                      <option value="physical">Motion: speed/exp</option>
+                    </select>
+                  </div>
+                  <div class="group-grid">
+                    <div class="field" id="field-motion-px">
+                      <label for="ctrl-motion-px">Motion Blur (px) <span id="val-motion-px">0.0 px</span></label>
+                      <input id="ctrl-motion-px" name="motion_blur_px" type="range" min="0" max="15" step="0.5" value="0" />
+                    </div>
+                    <div class="field hidden" id="field-speed">
+                      <label for="ctrl-speed">UAV Speed <span id="val-speed">0 m/s</span></label>
+                      <input id="ctrl-speed" name="speed_mps" type="range" min="0" max="40" step="1" value="0" />
+                    </div>
+                    <div class="field hidden" id="field-exposure">
+                      <label for="ctrl-exposure">Exposure <span id="val-exposure">0.000 s</span></label>
+                      <input id="ctrl-exposure" name="exposure_s" type="range" min="0" max="0.05" step="0.002" value="0" />
+                    </div>
+                    <div class="field" id="field-motion-angle">
+                      <label for="ctrl-motion-angle">Motion Angle <span id="val-motion-angle">0&deg;</span></label>
+                      <input id="ctrl-motion-angle" name="motion_blur_angle_deg" type="range" min="-180" max="180" step="5" value="0" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="manip-card" id="card-bright">
+                <label class="manip-head" for="toggle-bright">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-bright" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Brightness Shift</span>
+                  </span>
+                  <span class="manip-summary" id="summary-bright">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-bright">
+                  <div class="field" id="field-bright">
+                    <label for="ctrl-bright">Brightness Gain <span id="val-bright">1.00x</span></label>
+                    <input id="ctrl-bright" name="brightness_gain" type="range" min="0.7" max="1.3" step="0.05" value="1.0" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="manip-card" id="card-noise">
+                <label class="manip-head" for="toggle-noise">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-noise" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>Noise &amp; RF AWGN</span>
+                  </span>
+                  <span class="manip-summary" id="summary-noise">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-noise">
+                  <div class="group-grid">
+                    <div class="field" id="field-snr">
+                      <label for="ctrl-snr">AWGN SNR</label>
+                      <select id="ctrl-snr" name="snr_db">
+                        <option value="">Off</option>
+                        <option value="20">20 dB</option>
+                        <option value="10">10 dB</option>
+                        <option value="0">0 dB</option>
+                      </select>
+                    </div>
+                    <div class="field" id="field-noise">
+                      <label for="ctrl-noise">Image Noise (&sigma;) <span id="val-noise">0</span></label>
+                      <input id="ctrl-noise" name="noise_sigma" type="range" min="0" max="25" step="1" value="0" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="manip-card" id="card-comms">
+                <label class="manip-head" for="toggle-comms">
+                  <span class="manip-toggle">
+                    <span class="switch"><input id="toggle-comms" type="checkbox" /><span class="switch-track"></span></span>
+                    <span>RF Packet Loss &amp; Outage</span>
+                  </span>
+                  <span class="manip-summary" id="summary-comms">Off</span>
+                </label>
+                <div class="manip-body hidden" id="config-comms">
+                  <div class="group-grid">
+                    <div class="field" id="field-packet-loss">
+                      <label for="ctrl-packet-loss">Packet Loss Prob <span id="val-packet-loss">0.00</span></label>
+                      <input id="ctrl-packet-loss" name="packet_loss_prob" type="range" min="0" max="1" step="0.05" value="0" />
+                    </div>
+                    <div class="field" id="field-frames-since-fix">
+                      <label for="ctrl-frames-since-fix">Frames Since Fix <span id="val-frames-since-fix">0</span></label>
+                      <input id="ctrl-frames-since-fix" name="frames_since_fix" type="range" min="0" max="60" step="1" value="0" />
+                    </div>
+                    <div class="field" id="field-tx-interval">
+                      <label for="ctrl-tx-interval">Tx Interval <span id="val-tx-interval">1 s</span></label>
+                      <input id="ctrl-tx-interval" name="transmission_interval_s" type="range" min="1" max="10" step="1" value="1" />
+                    </div>
+                    <div class="field" id="field-max-speed">
+                      <label for="ctrl-max-speed">Max Speed (R Expansion) <span id="val-max-speed">15 m/s</span></label>
+                      <input id="ctrl-max-speed" name="max_speed_mps" type="range" min="1" max="40" step="1" value="15" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="panel">
-      <div id="status-banner" class="status-banner">
-        <span id="status-text">READY &mdash; SELECT OR GENERATE A UAV FRAME</span>
-        <span id="status-latency">&mdash;</span>
-      </div>
+    <section id="panel-sweep" class="tab-panel" role="tabpanel" aria-labelledby="tab-sweep">
+      <div class="sweep-grid">
+        <div class="panel">
+          <div class="panel-title">
+            <span>Batch Sweep Job Runner</span>
+            <span id="sweep-job-id">No active job</span>
+          </div>
+          <div class="group-grid">
+            <div class="field">
+              <label for="sweep-num-frames">Frames per Condition</label>
+              <input id="sweep-num-frames" name="num_frames" type="number" min="4" max="500" step="1" value="20" />
+            </div>
+            <div class="field">
+              <label for="sweep-seed">Random Seed</label>
+              <input id="sweep-seed" name="seed" type="number" min="0" max="99999" step="1" value="0" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Descriptors</label>
+            <div class="check-group" id="sweep-descriptors">
+              <label class="check-inline"><input type="checkbox" name="sweep_descriptors" value="gem" checked />GeM</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_descriptors" value="cls" checked />CLS</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_descriptors" value="vlad" />VLAD</label>
+            </div>
+          </div>
+          <div class="field">
+            <label>Conditions</label>
+            <div class="check-group" id="sweep-conditions">
+              <label class="check-inline"><input type="checkbox" name="sweep_conditions" value="ideal" checked />ideal</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_conditions" value="heading_10" checked />heading_10</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_conditions" value="heading_30" />heading_30</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_conditions" value="tilt_15" />tilt_15</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_conditions" value="defocus_1" />defocus_1</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_conditions" value="motion_3px" />motion_3px</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_conditions" value="noise_10db" />noise_10db</label>
+              <label class="check-inline"><input type="checkbox" name="sweep_conditions" value="outage" />outage</label>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-run-sweep" class="btn-primary" type="button">Run Batch Sweep</button>
+            <button id="btn-stop-poll" class="btn-secondary btn-compact" type="button" disabled>Stop Polling</button>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress-track"><div class="progress-fill" id="sweep-progress-bar"></div></div>
+            <div class="progress-meta">
+              <span id="sweep-status">Idle</span>
+              <span id="sweep-progress-text">0%</span>
+            </div>
+          </div>
+          <p class="hint" id="sweep-hint">Triggers POST /api/sweep and polls GET /api/jobs/&lt;id&gt; for R@1, R@5, R@10, success thresholds, Wilson 95% CIs, and coverage-accuracy curve.</p>
+        </div>
 
-      <div class="btn-row">
-        <button id="btn-random" class="btn-primary">Random UAV Frame</button>
-        <button id="btn-rerun" class="btn-secondary">Re-run Point</button>
-      </div>
+        <div class="panel">
+          <div class="panel-title">
+            <span>Coverage-Accuracy Curve</span>
+            <span>Selective Localization (Inline SVG)</span>
+          </div>
+          <div class="chart-box">
+            <svg id="coverage-svg" viewBox="0 0 560 280" role="img" aria-label="Coverage versus accuracy curve"></svg>
+          </div>
+          <p class="hint" id="coverage-caption">Run a batch sweep to plot accuracy versus coverage across confidence thresholds.</p>
+        </div>
 
-      <div class="controls">
-        <div class="field">
-          <label for="ctrl-desc">Descriptor</label>
-          <select id="ctrl-desc"></select>
+        <div class="panel span-2">
+          <div class="panel-title">
+            <span>Batch Sweep Results (Recall, Threshold Success &amp; Wilson 95% CIs)</span>
+            <span id="sweep-summary-meta">&mdash;</span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table id="sweep-results-table">
+              <thead>
+                <tr>
+                  <th>Condition</th>
+                  <th>Desc</th>
+                  <th>R@1</th>
+                  <th>R@5</th>
+                  <th>R@10</th>
+                  <th>5 m</th>
+                  <th>10 m</th>
+                  <th>25 m</th>
+                  <th>50 m</th>
+                  <th>Wilson 95% CI</th>
+                  <th>N</th>
+                </tr>
+              </thead>
+              <tbody id="sweep-results-tbody">
+                <tr><td colspan="11" class="hint">No sweep results yet. Click &ldquo;Run Batch Sweep&rdquo; in live mode.</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div class="field">
-          <label for="ctrl-radius">Search Radius R</label>
-          <select id="ctrl-radius">
-            <option value="">Full Map (No Prior)</option>
-            <option value="500">500 m</option>
-            <option value="250">250 m</option>
-            <option value="100">100 m</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="ctrl-heading-err">Heading Error <span id="val-heading-err">0&deg;</span></label>
-          <input id="ctrl-heading-err" type="range" min="0" max="45" step="5" value="0" />
-        </div>
-        <div class="field" id="field-noise">
-          <label for="ctrl-noise">Image Noise (&sigma;) <span id="val-noise">0</span></label>
-          <input id="ctrl-noise" type="range" min="0" max="25" step="1" value="0" />
-        </div>
-        <div class="field" id="field-bright">
-          <label for="ctrl-bright">Brightness <span id="val-bright">1.00x</span></label>
-          <input id="ctrl-bright" type="range" min="0.7" max="1.3" step="0.05" value="1.0" />
-        </div>
-        <div class="field">
-          <label for="ctrl-thresh">Reject Threshold <span id="val-thresh">0.00</span></label>
-          <input id="ctrl-thresh" type="range" min="0.0" max="0.95" step="0.05" value="0.0" />
-        </div>
-      </div>
 
-      <div class="kpi-grid">
-        <div class="kpi"><div class="k">Horiz. Error</div><div class="v" id="kpi-err">&mdash;</div></div>
-        <div class="kpi"><div class="k">Confidence</div><div class="v" id="kpi-conf">&mdash;</div></div>
-        <div class="kpi"><div class="k">Error Radius</div><div class="v" id="kpi-rad">&mdash;</div></div>
-        <div class="kpi"><div class="k">Altitude</div><div class="v" id="kpi-alt">&mdash;</div></div>
-        <div class="kpi"><div class="k">Heading (Est/GT)</div><div class="v" id="kpi-hdg">&mdash;</div></div>
-        <div class="kpi"><div class="k">Pred UTM (E, N)</div><div class="v" id="kpi-utm" style="font-size:12px;">&mdash;</div></div>
-      </div>
-
-      <div class="panel-title"><span>Query Frame Pre-Processing</span></div>
-      <div class="thumb-pair">
-        <div class="thumb-card">
-          <div class="thumb-meta"><strong>Raw UAV Frame</strong><span>Nadir RGB</span></div>
-          <img id="img-query" alt="Raw UAV frame" />
+        <div class="panel">
+          <div class="panel-title">
+            <span>Paired Run Comparison</span>
+            <span>McNemar &middot; Wilcoxon &middot; Holm &middot; TOST</span>
+          </div>
+          <div class="group-grid">
+            <div class="field">
+              <label for="compare-run-a">Run A</label>
+              <select id="compare-run-a" name="run_a">
+                <option value="">Select run A...</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="compare-run-b">Run B</label>
+              <select id="compare-run-b" name="run_b">
+                <option value="">Select run B...</option>
+              </select>
+            </div>
+            <div class="field" style="grid-column:1/-1;">
+              <label for="compare-metric">Comparison Metric</label>
+              <select id="compare-metric" name="metric">
+                <option value="success_25m">Success @ 25 m</option>
+                <option value="success_10m">Success @ 10 m</option>
+                <option value="success_50m">Success @ 50 m</option>
+                <option value="success_5m">Success @ 5 m</option>
+                <option value="r_at_1">Retrieval R@1</option>
+                <option value="horizontal_error_m">Horizontal Error (m)</option>
+              </select>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-compare" class="btn-primary" type="button">Compare Runs</button>
+          </div>
+          <div id="compare-results" class="stats-grid">
+            <div class="stat-card"><h4>McNemar</h4><div class="stat-body" id="stat-mcnemar">&mdash;</div></div>
+            <div class="stat-card"><h4>Wilcoxon</h4><div class="stat-body" id="stat-wilcoxon">&mdash;</div></div>
+            <div class="stat-card"><h4>Holm</h4><div class="stat-body" id="stat-holm">&mdash;</div></div>
+            <div class="stat-card"><h4>TOST</h4><div class="stat-body" id="stat-tost">&mdash;</div></div>
+          </div>
+          <p class="hint" id="compare-hint">Compares local or Colab results.json artifacts via POST /api/compare.</p>
         </div>
-        <div class="thumb-card">
-          <div class="thumb-meta"><strong>North-Aligned</strong><span>Telemetry Rotated</span></div>
-          <img id="img-aligned" alt="North-aligned query frame" />
-        </div>
-      </div>
 
-      <div class="panel-title"><span>Top-K Retrieved Map Tiles</span></div>
-      <div class="thumb-triple" id="tiles-grid">
-        <p class="hint" style="grid-column:1/-1;">Run a query to inspect Top-3 candidate tiles.</p>
+        <div class="panel">
+          <div class="panel-title">
+            <span>YAML Config &amp; Colab CLI Export</span>
+            <span>POST /api/export-config</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-export-config" class="btn-primary" type="button">Generate YAML &amp; CLI</button>
+          </div>
+          <div class="export-block">
+            <div class="export-header">
+              <span>Experiment YAML</span>
+              <button id="btn-copy-yaml" class="btn-secondary btn-compact" type="button">Copy YAML</button>
+            </div>
+            <pre class="code-out" id="export-yaml"># Click "Generate YAML &amp; CLI" to export current Inspector and Sweep settings.</pre>
+          </div>
+          <div class="export-block">
+            <div class="export-header">
+              <span>Colab Command (scripts/colab_run.py)</span>
+              <button id="btn-copy-colab" class="btn-secondary btn-compact" type="button">Copy Colab Cmd</button>
+            </div>
+            <pre class="code-out" id="export-colab-cmd">python scripts/colab_run.py --config configs/exported.yaml</pre>
+          </div>
+          <div class="export-block">
+            <div class="export-header">
+              <span>Local Command</span>
+              <button id="btn-copy-local" class="btn-secondary btn-compact" type="button">Copy Local Cmd</button>
+            </div>
+            <pre class="code-out" id="export-local-cmd">uv run python scripts/run_experiment.py --config configs/exported.yaml</pre>
+          </div>
+          <p class="hint" id="export-hint">Exports current parameters into a validated YAML config plus Colab and local CLI invocations.</p>
+        </div>
+
+        <div class="panel span-2" id="artifacts-section" style="display:none;">
+          <div class="panel-title">
+            <span>Saved Experiment Artifacts (Local &amp; Colab Runs)</span>
+            <span id="artifacts-meta"></span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Run Dir</th><th>Experiment</th><th>Dataset</th><th>Condition</th><th>Desc</th><th>R@1</th><th>R@5</th><th>Queries</th></tr>
+              </thead>
+              <tbody id="artifacts-tbody"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </section>
   </main>
@@ -416,14 +1285,51 @@
     const state = {
       mode: "live", // "live" | "static"
       map: null,
+      artifacts: [],
+      sources: [],
+      backend: null,
       staticBundle: null,
       staticPointId: 0,
       lastPoint: null,
       lastHeading: null,
       busy: false,
+      pollTimer: null,
+      activeJobId: null,
+      lastSweepResult: null,
     };
 
     const $ = (id) => document.getElementById(id);
+
+    function escHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function fmtPct(v) {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+      const num = Number(v);
+      const pct = num <= 1.0 && num >= 0.0 ? num * 100 : num;
+      return `${pct.toFixed(1)}%`;
+    }
+
+    function fmtNum(v, digits = 3) {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+      return Number(v).toFixed(digits);
+    }
+
+    function fmtCi(ci) {
+      if (!ci) return "—";
+      if (Array.isArray(ci) && ci.length === 2) {
+        return `[${fmtPct(ci[0])}, ${fmtPct(ci[1])}]`;
+      }
+      if (typeof ci === "object" && ci.low !== undefined && ci.high !== undefined) {
+        return `[${fmtPct(ci.low)}, ${fmtPct(ci.high)}]`;
+      }
+      return String(ci);
+    }
 
     function utmToPixel(x, y) {
       const [a, , c, , e, f] = state.map.transform;
@@ -448,6 +1354,147 @@
       , arr[0]);
     }
 
+    function switchTab(tabId) {
+      const isInspector = tabId === "inspector";
+      $("tab-inspector").setAttribute("aria-selected", String(isInspector));
+      $("tab-sweep").setAttribute("aria-selected", String(!isInspector));
+      $("panel-inspector").classList.toggle("active", isInspector);
+      $("panel-sweep").classList.toggle("active", !isInspector);
+    }
+
+    const MANIPULATION_KEYS = [
+      "rotation", "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms",
+    ];
+
+    function isManipEnabled(key) {
+      const el = $(`toggle-${key}`);
+      return Boolean(el && el.checked);
+    }
+
+    function seedManipDefault(key) {
+      if (key === "heading" && Number($("ctrl-heading-err").value) === 0) {
+        $("ctrl-heading-err").value = "10";
+        $("val-heading-err").textContent = "10°";
+      } else if (key === "tilt" && Number($("ctrl-pitch").value) === 0 && Number($("ctrl-roll").value) === 0) {
+        $("ctrl-pitch").value = "10";
+        $("val-pitch").textContent = "10°";
+      } else if (key === "alt" && Number($("ctrl-alt-err").value) === 0) {
+        $("ctrl-alt-err").value = "10";
+        $("val-alt-err").textContent = "10 m";
+      } else if (key === "defocus" && Number($("ctrl-defocus").value) === 0) {
+        $("ctrl-defocus").value = "1.5";
+        $("val-defocus").textContent = "1.50";
+      } else if (key === "motion") {
+        const isPhysical = $("ctrl-motion-mode").value === "physical";
+        if (isPhysical && Number($("ctrl-speed").value) === 0 && Number($("ctrl-exposure").value) === 0) {
+          $("ctrl-speed").value = "20";
+          $("val-speed").textContent = "20 m/s";
+          $("ctrl-exposure").value = "0.01";
+          $("val-exposure").textContent = "0.010 s";
+        } else if (!isPhysical && Number($("ctrl-motion-px").value) === 0) {
+          $("ctrl-motion-px").value = "5";
+          $("val-motion-px").textContent = "5.0 px";
+        }
+      } else if (key === "bright" && Number($("ctrl-bright").value) === 1.0) {
+        $("ctrl-bright").value = "1.2";
+        $("val-bright").textContent = "1.20x";
+      } else if (key === "noise" && $("ctrl-snr").value === "" && Number($("ctrl-noise").value) === 0) {
+        $("ctrl-noise").value = "10";
+        $("val-noise").textContent = "10";
+      } else if (key === "comms" && Number($("ctrl-packet-loss").value) === 0 && Number($("ctrl-frames-since-fix").value) === 0) {
+        $("ctrl-frames-since-fix").value = "5";
+        $("val-frames-since-fix").textContent = "5";
+      }
+    }
+
+    function formatManipSummary(key) {
+      if (!isManipEnabled(key)) return "Off";
+      if (key === "rotation") {
+        return $("ctrl-rotation-mode").value === "manual"
+          ? `${$("ctrl-rotation-deg").value}°`
+          : "Random";
+      }
+      if (key === "heading") return `±${$("ctrl-heading-err").value}°`;
+      if (key === "tilt") {
+        const p = Number($("ctrl-pitch").value);
+        const r = Number($("ctrl-roll").value);
+        return `P ${p}° / R ${r}°`;
+      }
+      if (key === "alt") {
+        const a = Number($("ctrl-alt-err").value);
+        return `${a > 0 ? "+" : ""}${a} m`;
+      }
+      if (key === "defocus") return `σ=${Number($("ctrl-defocus").value).toFixed(2)}`;
+      if (key === "motion") {
+        const ang = Number($("ctrl-motion-angle").value);
+        if ($("ctrl-motion-mode").value === "physical") {
+          return `${$("ctrl-speed").value} m/s · ${Number($("ctrl-exposure").value).toFixed(3)}s`;
+        }
+        return `${Number($("ctrl-motion-px").value).toFixed(1)} px @ ${ang}°`;
+      }
+      if (key === "bright") return `${Number($("ctrl-bright").value).toFixed(2)}x`;
+      if (key === "noise") {
+        const parts = [];
+        if ($("ctrl-snr").value !== "") parts.push(`${$("ctrl-snr").value} dB`);
+        if (Number($("ctrl-noise").value) > 0) parts.push(`σ=${$("ctrl-noise").value}`);
+        return parts.length > 0 ? parts.join(" · ") : "0";
+      }
+      if (key === "comms") {
+        const parts = [];
+        const loss = Number($("ctrl-packet-loss").value);
+        const frames = Number($("ctrl-frames-since-fix").value);
+        if (loss > 0) parts.push(`loss ${(loss * 100).toFixed(0)}%`);
+        if (frames > 0) parts.push(`gap ${frames}f`);
+        return parts.length > 0 ? parts.join(" · ") : "0";
+      }
+      return "On";
+    }
+
+    function syncManipulationsUI() {
+      let activeCount = 0;
+      for (const key of MANIPULATION_KEYS) {
+        const enabled = isManipEnabled(key);
+        if (enabled) activeCount += 1;
+        $(`card-${key}`).classList.toggle("enabled", enabled);
+        $(`config-${key}`).classList.toggle("hidden", !enabled);
+        const sumEl = $(`summary-${key}`);
+        sumEl.textContent = formatManipSummary(key);
+        sumEl.classList.toggle("active", enabled);
+      }
+      const badge = $("manipulations-active-count");
+      badge.textContent = `${activeCount} active`;
+      badge.classList.toggle("has-active", activeCount > 0);
+      updateEffectiveRadiusPreview();
+    }
+
+    function updateEffectiveRadiusPreview() {
+      const radRaw = $("ctrl-radius").value;
+      if (!radRaw) {
+        $("effective-radius-preview").textContent = "R: full map";
+        return;
+      }
+      const baseR = Number(radRaw);
+      const commsOn = isManipEnabled("comms");
+      const frames = commsOn ? Number($("ctrl-frames-since-fix").value || 0) : 0;
+      const tx = Number($("ctrl-tx-interval").value || 1);
+      const maxSpeed = Number($("ctrl-max-speed").value || 15);
+      const expanded = baseR + frames * tx * maxSpeed;
+      $("effective-radius-preview").textContent =
+        frames > 0 ? `R_eff: ${expanded.toFixed(0)} m` : `R: ${baseR.toFixed(0)} m`;
+    }
+
+    function syncRotationModeUI() {
+      const isManual = $("ctrl-rotation-mode").value === "manual";
+      $("field-rotation-deg").classList.toggle("hidden", !isManual);
+    }
+
+    function syncMotionModeUI() {
+      const isPhysical = $("ctrl-motion-mode").value === "physical";
+      $("field-motion-px").classList.toggle("hidden", isPhysical);
+      $("field-speed").classList.toggle("hidden", !isPhysical);
+      $("field-exposure").classList.toggle("hidden", !isPhysical);
+    }
+
     function drawOverlay(res) {
       const svg = $("map-svg");
       svg.innerHTML = "";
@@ -457,7 +1504,7 @@
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
       const strokeBase = Math.max(2, Math.round(Math.max(w, h) / 400));
 
-      // In static mode, show all available clickable sample UAV pins faintly
+      // In static mode, show all clickable sample UAV pins faintly
       if (state.mode === "static" && state.staticBundle) {
         for (const pt of state.staticBundle.sample_points) {
           const isSelected = pt.id === state.staticPointId;
@@ -471,10 +1518,11 @@
         }
       }
 
-      // Search radius R circle around prior
-      if (res.prior_xy && res.search_radius_m) {
+      // Effective search radius R circle around prior
+      const drawRadius = res.effective_search_radius_m || res.search_radius_m;
+      if (res.prior_xy && drawRadius) {
         const p = utmToPixel(res.prior_xy[0], res.prior_xy[1]);
-        const rPx = metresToPx(res.search_radius_m);
+        const rPx = metresToPx(drawRadius);
         svg.appendChild(svgEl("circle", {
           cx: p.col, cy: p.row, r: rPx,
           fill: "rgba(56, 189, 248, 0.06)",
@@ -482,9 +1530,13 @@
           "stroke-width": strokeBase,
           "stroke-dasharray": `${strokeBase * 4} ${strokeBase * 3}`,
         }));
+        svg.appendChild(svgEl("circle", {
+          cx: p.col, cy: p.row, r: strokeBase * 1.4,
+          fill: "#38bdf8",
+        }));
       }
 
-      // Candidate tiles (draw rank 3..1 so rank 1 is on top)
+      // Candidate tiles (draw rank k..1 so rank 1 is on top)
       const tiles = [...(res.top_k_tiles || [])].reverse();
       for (const tile of tiles) {
         const isTop1 = tile.rank === 1;
@@ -495,9 +1547,19 @@
           "stroke-width": isTop1 ? strokeBase * 1.4 : strokeBase * 0.9,
           "stroke-dasharray": isTop1 ? "" : `${strokeBase * 2} ${strokeBase * 2}`,
         }));
+        const label = svgEl("text", {
+          x: tile.col + strokeBase * 2,
+          y: tile.row + strokeBase * 6,
+          fill: isTop1 ? "#7dd3fc" : "#cbd5e1",
+          "font-size": Math.max(11, Math.round(strokeBase * 5)),
+          "font-family": "ui-monospace, monospace",
+          "font-weight": "700",
+        });
+        label.textContent = `#${tile.rank}`;
+        svg.appendChild(label);
       }
 
-      // 90% uncertainty radius preview around predicted position
+      // 90% calibrated uncertainty radius around predicted position
       if (res.predicted_xy && res.error_radius_m) {
         const pred = utmToPixel(res.predicted_xy[0], res.predicted_xy[1]);
         const rPx = metresToPx(res.error_radius_m);
@@ -521,63 +1583,147 @@
         }));
       }
 
-      // Ground truth marker + heading arrow
+      // Ground truth footprint square + marker + heading arrow
       if (res.ground_truth_xy) {
         const gt = utmToPixel(res.ground_truth_xy[0], res.ground_truth_xy[1]);
+        const hdgRad = ((res.ground_truth_heading_deg ?? 0) * Math.PI) / 180;
+        const halfFoot = state.map.footprint_m ? metresToPx(state.map.footprint_m) / 2 : 0;
+        if (halfFoot > 0) {
+          const cos = Math.cos(hdgRad);
+          const sin = Math.sin(hdgRad);
+          const corners = [
+            [-halfFoot, -halfFoot],
+            [halfFoot, -halfFoot],
+            [halfFoot, halfFoot],
+            [-halfFoot, halfFoot],
+          ].map(([dx, dy]) => {
+            const rx = dx * cos - dy * sin;
+            const ry = dx * sin + dy * cos;
+            return `${(gt.col + rx).toFixed(1)},${(gt.row + ry).toFixed(1)}`;
+          });
+          svg.appendChild(svgEl("polygon", {
+            points: corners.join(" "),
+            fill: "rgba(16, 185, 129, 0.10)",
+            stroke: "#10b981",
+            "stroke-width": strokeBase * 0.9,
+          }));
+        }
         const arrowLen = Math.max(24, Math.round(Math.max(w, h) / 28));
         if (res.ground_truth_heading_deg !== null && res.ground_truth_heading_deg !== undefined) {
-          const rad = (res.ground_truth_heading_deg * Math.PI) / 180;
-          const x2 = gt.col + Math.sin(rad) * arrowLen;
-          const y2 = gt.row - Math.cos(rad) * arrowLen;
+          const x2 = gt.col + Math.sin(hdgRad) * arrowLen;
+          const y2 = gt.row - Math.cos(hdgRad) * arrowLen;
           svg.appendChild(svgEl("line", {
             x1: gt.col, y1: gt.row, x2, y2,
             stroke: "#10b981", "stroke-width": strokeBase * 1.6, "stroke-linecap": "round",
           }));
         }
         svg.appendChild(svgEl("circle", {
-          cx: gt.col, cy: gt.row, r: strokeBase * 2.6,
+          cx: gt.col, cy: gt.row, r: strokeBase * 2.5,
           fill: "#10b981", stroke: "#052e16", "stroke-width": strokeBase,
         }));
       }
 
-      // Predicted marker
+      // Predicted 4-DoF pose marker + heading arrow
       if (res.predicted_xy) {
         const pred = utmToPixel(res.predicted_xy[0], res.predicted_xy[1]);
+        if (res.heading_deg !== null && res.heading_deg !== undefined) {
+          const pRad = (res.heading_deg * Math.PI) / 180;
+          const arrowLen = Math.max(20, Math.round(Math.max(w, h) / 34));
+          svg.appendChild(svgEl("line", {
+            x1: pred.col, y1: pred.row,
+            x2: pred.col + Math.sin(pRad) * arrowLen,
+            y2: pred.row - Math.cos(pRad) * arrowLen,
+            stroke: "#f43f5e", "stroke-width": strokeBase * 1.4, "stroke-linecap": "round",
+          }));
+        }
         svg.appendChild(svgEl("circle", {
-          cx: pred.col, cy: pred.row, r: strokeBase * 2.4,
+          cx: pred.col, cy: pred.row, r: strokeBase * 2.3,
           fill: "#f43f5e", stroke: "#4c0519", "stroke-width": strokeBase,
         }));
       }
     }
 
-    function renderResult(res) {
-      const banner = $("status-banner");
-      banner.classList.remove("ok", "rejected", "busy");
-      if (res.status === "ok") {
-        banner.classList.add("ok");
-        $("status-text").textContent =
-          state.mode === "live"
-            ? "POSITION FIXED (LIVE PYTORCH)"
-            : "POSITION FIXED (PRECOMPUTED PYTORCH)";
-      } else {
-        banner.classList.add("rejected");
-        $("status-text").textContent = "NO RELIABLE POSITION FOUND";
-      }
-      $("status-latency").textContent = `${Number(res.elapsed_ms).toFixed(1)} ms`;
+    const MANIPULATION_LABELS = {
+      rotation: "Rotation",
+      heading: "Heading",
+      tilt: "Tilt",
+      alt: "Altitude",
+      defocus: "Defocus",
+      motion: "Motion Blur",
+      bright: "Brightness",
+      noise: "Noise/AWGN",
+      comms: "RF Outage",
+    };
 
-      $("kpi-err").textContent = res.horizontal_error_m !== null ? `${res.horizontal_error_m.toFixed(1)} m` : "Rejected";
-      $("kpi-conf").textContent = res.confidence !== null ? res.confidence.toFixed(3) : "—";
-      $("kpi-rad").textContent = res.error_radius_m !== null ? `${res.error_radius_m.toFixed(1)} m` : "—";
-      $("kpi-alt").textContent = res.altitude_m !== null ? `${res.altitude_m.toFixed(1)} m` : "—";
-      const estH = res.heading_deg !== null ? `${Math.round(res.heading_deg)}°` : "—";
-      const gtH = res.ground_truth_heading_deg !== null ? `${Math.round(res.ground_truth_heading_deg)}°` : "—";
+    function renderPerturbationStrip(res) {
+      const strip = Array.isArray(res.perturbation_strip) ? res.perturbation_strip : [];
+      const originalSrc = (strip[0] && strip[0].image_data_url) || res.query || "";
+      const manipulatedSrc = (strip[3] && strip[3].image_data_url) || res.north_aligned || "";
+      const origEl = $("img-query");
+      const manipEl = $("img-aligned");
+      if (originalSrc) {
+        origEl.setAttribute("src", originalSrc);
+      } else {
+        origEl.removeAttribute("src");
+      }
+      if (manipulatedSrc) {
+        manipEl.setAttribute("src", manipulatedSrc);
+      } else {
+        manipEl.removeAttribute("src");
+      }
+
+      const activeLabels = MANIPULATION_KEYS
+        .filter((key) => isManipEnabled(key))
+        .map((key) => MANIPULATION_LABELS[key] || key);
+      const hasActive = activeLabels.length > 0;
+      $("strip-manipulated").classList.toggle("highlight", hasActive);
+      $("manipulated-tag").textContent = hasActive
+        ? `${activeLabels.join(", ")} · North-Aligned`
+        : "No manipulations · North-Aligned";
+      $("strip-meta").textContent = hasActive
+        ? `Original vs Manipulated (${activeLabels.length} active)`
+        : "Original vs Manipulated (Pipeline Input)";
+    }
+
+    function renderResult(res) {
+      $("localize-error").classList.add("hidden");
+      $("status-latency").textContent = `${Number(res.elapsed_ms || 0).toFixed(1)} ms`;
+
+      $("kpi-err").textContent = res.horizontal_error_m !== null && res.horizontal_error_m !== undefined
+        ? `${res.horizontal_error_m.toFixed(1)} m` : "Rejected";
+      $("kpi-conf").textContent = res.confidence !== null && res.confidence !== undefined
+        ? res.confidence.toFixed(3) : "—";
+      $("kpi-rad").textContent = res.error_radius_m !== null && res.error_radius_m !== undefined
+        ? `${res.error_radius_m.toFixed(1)} m` : "—";
+      $("kpi-alt").textContent = res.altitude_m !== null && res.altitude_m !== undefined
+        ? `${res.altitude_m.toFixed(1)} m` : "—";
+      const estH = res.heading_deg !== null && res.heading_deg !== undefined
+        ? `${Math.round(res.heading_deg)}°` : "—";
+      const gtH = res.ground_truth_heading_deg !== null && res.ground_truth_heading_deg !== undefined
+        ? `${Math.round(res.ground_truth_heading_deg)}°` : "—";
       $("kpi-hdg").textContent = `${estH} / ${gtH}`;
       $("kpi-utm").textContent = res.predicted_xy
         ? `${res.predicted_xy[0].toFixed(1)}, ${res.predicted_xy[1].toFixed(1)}`
         : "Rejected";
 
-      $("img-query").src = res.query;
-      $("img-aligned").src = res.north_aligned;
+      const effR = res.effective_search_radius_m ?? res.search_radius_m;
+      $("kpi-eff-r").textContent = effR ? `${Number(effR).toFixed(0)} m` : "Full";
+
+      const top1Inliers = res.top_k_tiles && res.top_k_tiles[0] ? res.top_k_tiles[0].inlier_count : null;
+      const s3Inliers = res.stage3 && res.stage3.inlier_count !== undefined ? res.stage3.inlier_count : top1Inliers;
+      $("kpi-inliers").textContent = s3Inliers !== null && s3Inliers !== undefined ? String(s3Inliers) : "—";
+      $("kpi-packet").textContent = res.packet_dropped ? "DROPPED" : "OK";
+
+      const stageParts = [`Stage 2: ${(res.descriptor || "gem").toUpperCase()}`];
+      if (res.stage3 && res.stage3.matcher && res.stage3.matcher !== "none") {
+        stageParts.push(`Stage 3: ${res.stage3.matcher}`);
+      }
+      if (res.stage4 && res.stage4.method && res.stage4.method !== "none") {
+        stageParts.push(`Stage 4: ${res.stage4.method}`);
+      }
+      $("stage-details").textContent = stageParts.join(" · ");
+
+      renderPerturbationStrip(res);
 
       const grid = $("tiles-grid");
       grid.innerHTML = "";
@@ -587,15 +1733,17 @@
         for (const tile of res.top_k_tiles) {
           const card = document.createElement("div");
           card.className = `thumb-card rank-${tile.rank}`;
+          const inlierBadge = tile.inlier_count !== null && tile.inlier_count !== undefined
+            ? ` · ${tile.inlier_count} inl` : "";
           card.innerHTML = `
             <div class="thumb-meta">
               <strong>#${tile.rank}</strong>
-              <span>sim ${tile.similarity.toFixed(3)}</span>
+              <span>sim ${Number(tile.similarity).toFixed(3)}${inlierBadge}</span>
             </div>
-            <img src="${tile.image_data_url}" alt="Candidate tile #${tile.rank}" />
+            <img src="${escHtml(tile.image_data_url)}" alt="Candidate tile #${tile.rank}" />
             <div class="thumb-meta">
-              <span>E ${tile.x.toFixed(0)}</span>
-              <span>N ${tile.y.toFixed(0)}</span>
+              <span>E ${Number(tile.x).toFixed(0)}</span>
+              <span>N ${Number(tile.y).toFixed(0)}</span>
             </div>
           `;
           grid.appendChild(card);
@@ -610,12 +1758,65 @@
       drawOverlay(res);
     }
 
+    function collectInspectorParams(point, heading) {
+      const radiusVal = $("ctrl-radius").value;
+      const isPhysical = $("ctrl-motion-mode").value === "physical";
+      const rotationOn = isManipEnabled("rotation");
+      let resolvedHeading = 0.0;
+      if (rotationOn) {
+        resolvedHeading = $("ctrl-rotation-mode").value === "manual"
+          ? Number($("ctrl-rotation-deg").value)
+          : (heading !== undefined ? heading : null);
+      }
+      const headingOn = isManipEnabled("heading");
+      const tiltOn = isManipEnabled("tilt");
+      const altOn = isManipEnabled("alt");
+      const defocusOn = isManipEnabled("defocus");
+      const motionOn = isManipEnabled("motion");
+      const brightOn = isManipEnabled("bright");
+      const noiseOn = isManipEnabled("noise");
+      const commsOn = isManipEnabled("comms");
+      const snrVal = noiseOn ? $("ctrl-snr").value : "";
+      return {
+        map_col: point ? point.col : null,
+        map_row: point ? point.row : null,
+        heading_deg: resolvedHeading,
+        descriptor: $("ctrl-desc").value,
+        top_k: Number($("ctrl-top-k").value),
+        stage3_matcher: $("ctrl-stage3").value,
+        stage4_pose: $("ctrl-stage4").value,
+        heading_error_deg: headingOn ? Number($("ctrl-heading-err").value) : 0.0,
+        altitude_error_m: altOn ? Number($("ctrl-alt-err").value) : 0.0,
+        pitch_deg: tiltOn ? Number($("ctrl-pitch").value) : 0.0,
+        roll_deg: tiltOn ? Number($("ctrl-roll").value) : 0.0,
+        defocus_blur_sigma: defocusOn ? Number($("ctrl-defocus").value) : 0.0,
+        motion_blur_px: motionOn && !isPhysical ? Number($("ctrl-motion-px").value) : 0.0,
+        motion_blur_angle_deg: motionOn ? Number($("ctrl-motion-angle").value) : 0.0,
+        speed_mps: motionOn && isPhysical ? Number($("ctrl-speed").value) : 0.0,
+        exposure_s: motionOn && isPhysical ? Number($("ctrl-exposure").value) : 0.0,
+        brightness_gain: brightOn ? Number($("ctrl-bright").value) : 1.0,
+        snr_db: snrVal === "" ? null : Number(snrVal),
+        noise_sigma: noiseOn ? Number($("ctrl-noise").value) : 0.0,
+        packet_loss_prob: commsOn ? Number($("ctrl-packet-loss").value) : 0.0,
+        search_radius_m: radiusVal ? Number(radiusVal) : null,
+        frames_since_fix: commsOn ? Number($("ctrl-frames-since-fix").value) : 0,
+        transmission_interval_s: commsOn ? Number($("ctrl-tx-interval").value) : 1.0,
+        max_speed_mps: Number($("ctrl-max-speed").value),
+        confidence_threshold: Number($("ctrl-thresh").value),
+        include_perturbation_strip: true,
+      };
+    }
+
     function renderStaticScenario() {
       const b = state.staticBundle;
       const desc = $("ctrl-desc").value;
-      const herr = nearestValue(b.options.heading_errors_deg, Number($("ctrl-heading-err").value));
-      $("ctrl-heading-err").value = String(herr);
-      $("val-heading-err").textContent = `${herr}°`;
+      const rawHerr = isManipEnabled("heading") ? Number($("ctrl-heading-err").value) : 0;
+      const herr = nearestValue(b.options.heading_errors_deg, rawHerr);
+      if (isManipEnabled("heading")) {
+        $("ctrl-heading-err").value = String(herr);
+        $("val-heading-err").textContent = `${herr}°`;
+        syncManipulationsUI();
+      }
 
       const radRaw = $("ctrl-radius").value;
       const radKey = radRaw ? radRaw : "full";
@@ -667,26 +1868,11 @@
       state.busy = true;
       $("btn-random").disabled = true;
       $("btn-rerun").disabled = true;
-      const banner = $("status-banner");
-      banner.classList.remove("ok", "rejected");
-      banner.classList.add("busy");
-      $("status-text").textContent = "RUNNING PYTORCH INFERENCE...";
-
-      const radiusVal = $("ctrl-radius").value;
-      const body = {
-        map_col: point ? point.col : null,
-        map_row: point ? point.row : null,
-        heading_deg: heading !== undefined ? heading : null,
-        descriptor: $("ctrl-desc").value,
-        heading_error_deg: Number($("ctrl-heading-err").value),
-        search_radius_m: radiusVal ? Number(radiusVal) : null,
-        noise_sigma: Number($("ctrl-noise").value),
-        brightness_gain: Number($("ctrl-bright").value),
-        confidence_threshold: Number($("ctrl-thresh").value),
-        top_k: 3,
-      };
+      $("localize-error").classList.add("hidden");
+      $("status-latency").textContent = "...";
 
       try {
+        const body = collectInspectorParams(point, heading);
         const resp = await fetch("/api/localize", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -696,9 +1882,9 @@
         if (!resp.ok) throw new Error(data.error || "Localization request failed");
         renderResult(data);
       } catch (err) {
-        banner.classList.remove("busy");
-        banner.classList.add("rejected");
-        $("status-text").textContent = `ERROR: ${err.message}`;
+        $("localize-error").textContent = `ERROR: ${err.message}`;
+        $("localize-error").classList.remove("hidden");
+        $("status-latency").textContent = "—";
       } finally {
         state.busy = false;
         $("btn-random").disabled = false;
@@ -706,23 +1892,183 @@
       }
     }
 
+    function applyBackendBadge(backend) {
+      state.backend = backend;
+      const el = $("badge-backend");
+      el.classList.remove("backend-colab", "backend-cuda", "backend-cpu");
+      if (!backend) {
+        el.innerHTML = "Backend: <strong>Unavailable</strong>";
+        return;
+      }
+      if (backend.mode === "remote_colab") {
+        el.classList.add("backend-colab");
+        const dev = backend.device ? ` (${backend.device.toUpperCase()})` : "";
+        el.innerHTML = `Backend: <strong>Colab Remote${escHtml(dev)}</strong>`;
+      } else if (backend.device === "cuda") {
+        el.classList.add("backend-cuda");
+        el.innerHTML = "Backend: <strong>Local CUDA</strong>";
+      } else {
+        el.classList.add("backend-cpu");
+        el.innerHTML = "Backend: <strong>Local CPU</strong>";
+      }
+    }
+
+    async function fetchBackendInfo() {
+      try {
+        const resp = await fetch("/api/backend");
+        if (!resp.ok) {
+          applyBackendBadge({ mode: "local", device: "cpu" });
+          return;
+        }
+        const data = await resp.json();
+        applyBackendBadge(data);
+      } catch (_err) {
+        applyBackendBadge({ mode: "local", device: "cpu" });
+      }
+    }
+
+    function updateSourceHint() {
+      const id = $("ctrl-source").value;
+      const src = state.sources.find((s) => s.id === id);
+      const splitSel = $("ctrl-source-split");
+
+      $("source-params-synthetic").classList.toggle("hidden", id !== "synthetic");
+      $("source-params-geotiff").classList.toggle("hidden", id !== "custom_geotiff");
+      $("source-error").classList.add("hidden");
+
+      if (!src) {
+        return;
+      }
+
+      if (Array.isArray(src.splits) && src.splits.length > 0) {
+        const cur = splitSel.value;
+        splitSel.innerHTML = "";
+        for (const sp of src.splits) {
+          const opt = document.createElement("option");
+          opt.value = sp;
+          opt.textContent = sp;
+          splitSel.appendChild(opt);
+        }
+        if (src.splits.includes(cur)) splitSel.value = cur;
+      }
+    }
+
+    async function fetchSources() {
+      try {
+        const resp = await fetch("/api/sources");
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const sources = Array.isArray(data.sources) ? data.sources : [];
+        if (sources.length === 0) return;
+        state.sources = sources;
+        const sel = $("ctrl-source");
+        sel.innerHTML = "";
+        for (const s of sources) {
+          const opt = document.createElement("option");
+          opt.value = s.id;
+          const tag = s.status === "ready" ? "[READY]" : "[MISSING]";
+          opt.textContent = `${s.label || s.id} ${tag}`;
+          sel.appendChild(opt);
+        }
+        if (sources.some((s) => s.id === "synthetic")) sel.value = "synthetic";
+        updateSourceHint();
+      } catch (_err) {
+        // Older server without /api/sources: keep default synthetic option
+      }
+    }
+
+    async function loadSelectedScene() {
+      if (state.mode !== "live") return;
+      const source = $("ctrl-source").value;
+      const split = $("ctrl-source-split").value;
+      const useStub = $("ctrl-source-stub").checked;
+      const params = { split };
+      if (source === "synthetic") {
+        params.map_size = Number($("ctrl-map-size").value || 900);
+        params.altitude_m = Number($("ctrl-altitude").value || 80);
+        params.seed = Number($("ctrl-scene-seed").value || 0);
+      } else if (source === "custom_geotiff") {
+        params.map_path = $("ctrl-map-path").value.trim();
+        params.features_path = $("ctrl-features-path").value.trim();
+      }
+
+      const btn = $("btn-load-scene");
+      const errEl = $("source-error");
+      btn.disabled = true;
+      btn.textContent = "Loading...";
+      errEl.classList.add("hidden");
+
+      try {
+        const resp = await fetch("/api/scene/load", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source,
+            params,
+            descriptors: useStub ? ["cls", "gem"] : ["cls", "gem", "vlad"],
+            use_stub: useStub,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        if (data.backend) applyBackendBadge(data.backend);
+        if (data.map) applyMapHeader(data.map, data.artifacts || state.artifacts);
+        await runLocalization(null, null);
+      } catch (err) {
+        errEl.textContent = `Load failed: ${err.message}`;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Load Scene";
+      }
+    }
+
     function renderArtifacts(artifacts) {
-      if (!artifacts || artifacts.length === 0) return;
-      const latest = artifacts[0];
+      state.artifacts = artifacts || [];
+      const runA = $("compare-run-a");
+      const runB = $("compare-run-b");
+      const prevA = runA.value;
+      const prevB = runB.value;
+      runA.innerHTML = `<option value="">Select run A...</option>`;
+      runB.innerHTML = `<option value="">Select run B...</option>`;
+      for (const run of state.artifacts) {
+        const key = run.run_dir || run.experiment;
+        const label = `${run.experiment} (${run.dataset} · ${run.commit_hash})`;
+        const optA = document.createElement("option");
+        optA.value = key;
+        optA.textContent = label;
+        runA.appendChild(optA);
+        const optB = document.createElement("option");
+        optB.value = key;
+        optB.textContent = label;
+        runB.appendChild(optB);
+      }
+      if (prevA) runA.value = prevA;
+      else if (state.artifacts.length >= 1) runA.value = state.artifacts[0].run_dir || state.artifacts[0].experiment;
+      if (prevB) runB.value = prevB;
+      else if (state.artifacts.length >= 2) runB.value = state.artifacts[1].run_dir || state.artifacts[1].experiment;
+
+      if (state.artifacts.length === 0) return;
+      const latest = state.artifacts[0];
       $("artifacts-section").style.display = "block";
-      $("artifacts-meta").textContent = `${latest.experiment} · ${latest.dataset} (${latest.commit_hash})`;
+      $("artifacts-meta").textContent = `${state.artifacts.length} run(s) discovered · latest: ${latest.experiment}`;
       const tbody = $("artifacts-tbody");
       tbody.innerHTML = "";
-      for (const row of latest.metrics || []) {
-        const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td>${row.condition}</td>
-          <td>${row.descriptor}</td>
-          <td>${(Number(row.r_at_1) * 100).toFixed(1)}%</td>
-          <td>${(Number(row.r_at_5) * 100).toFixed(1)}%</td>
-          <td>${row.num_queries}</td>
-        `;
-        tbody.appendChild(tr);
+      for (const run of state.artifacts) {
+        for (const row of run.metrics || []) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>${escHtml(run.run_dir || "—")}</td>
+            <td>${escHtml(run.experiment || "—")}</td>
+            <td>${escHtml(run.dataset || "—")}</td>
+            <td>${escHtml(row.condition || "—")}</td>
+            <td>${escHtml(row.descriptor || "—")}</td>
+            <td>${fmtPct(row.r_at_1)}</td>
+            <td>${fmtPct(row.r_at_5)}</td>
+            <td>${escHtml(row.num_queries ?? "—")}</td>
+          `;
+          tbody.appendChild(tr);
+        }
       }
     }
 
@@ -746,16 +2092,437 @@
       renderArtifacts(artifacts);
     }
 
+    function renderCoverageCurve(curveData) {
+      const svg = $("coverage-svg");
+      svg.innerHTML = "";
+      const W = 560;
+      const H = 280;
+      const pad = { l: 52, r: 20, t: 22, b: 42 };
+      const plotW = W - pad.l - pad.r;
+      const plotH = H - pad.t - pad.b;
+
+      // Axes and gridlines
+      for (let i = 0; i <= 4; i++) {
+        const frac = i / 4;
+        const x = pad.l + frac * plotW;
+        const y = pad.t + (1 - frac) * plotH;
+        svg.appendChild(svgEl("line", {
+          x1: pad.l, y1: y, x2: pad.l + plotW, y2: y,
+          stroke: "#1e293b", "stroke-width": 1,
+        }));
+        svg.appendChild(svgEl("line", {
+          x1: x, y1: pad.t, x2: x, y2: pad.t + plotH,
+          stroke: "#1e293b", "stroke-width": 1,
+        }));
+        const yLbl = svgEl("text", {
+          x: pad.l - 8, y: y + 4, fill: "#94a3b8",
+          "font-size": 10, "text-anchor": "end", "font-family": "ui-monospace, monospace",
+        });
+        yLbl.textContent = `${Math.round(frac * 100)}%`;
+        svg.appendChild(yLbl);
+        const xLbl = svgEl("text", {
+          x, y: pad.t + plotH + 16, fill: "#94a3b8",
+          "font-size": 10, "text-anchor": "middle", "font-family": "ui-monospace, monospace",
+        });
+        xLbl.textContent = `${Math.round(frac * 100)}%`;
+        svg.appendChild(xLbl);
+      }
+
+      svg.appendChild(svgEl("rect", {
+        x: pad.l, y: pad.t, width: plotW, height: plotH,
+        fill: "none", stroke: "#334155", "stroke-width": 1.2,
+      }));
+
+      const xTitle = svgEl("text", {
+        x: pad.l + plotW / 2, y: H - 8, fill: "#cbd5e1",
+        "font-size": 11, "text-anchor": "middle",
+      });
+      xTitle.textContent = "Coverage (%)";
+      svg.appendChild(xTitle);
+
+      const yTitle = svgEl("text", {
+        x: 14, y: pad.t + plotH / 2, fill: "#cbd5e1",
+        "font-size": 11, "text-anchor": "middle",
+        transform: `rotate(-90 14 ${pad.t + plotH / 2})`,
+      });
+      yTitle.textContent = "Accuracy (%)";
+      svg.appendChild(yTitle);
+
+      let seriesMap = {};
+      if (Array.isArray(curveData)) {
+        seriesMap = { sweep: curveData };
+      } else if (curveData && typeof curveData === "object") {
+        seriesMap = curveData;
+      }
+      const entries = Object.entries(seriesMap).filter(([, pts]) => Array.isArray(pts) && pts.length > 0);
+      if (entries.length === 0) {
+        const empty = svgEl("text", {
+          x: pad.l + plotW / 2, y: pad.t + plotH / 2, fill: "#64748b",
+          "font-size": 12, "text-anchor": "middle",
+        });
+        empty.textContent = "No coverage-accuracy data loaded yet";
+        svg.appendChild(empty);
+        return;
+      }
+
+      const palette = ["#38bdf8", "#10b981", "#f59e0b", "#a78bfa", "#f43f5e"];
+      entries.forEach(([name, rawPts], idx) => {
+        const color = palette[idx % palette.length];
+        const pts = rawPts
+          .map((p) => ({
+            cov: Number(p.coverage ?? p.cov ?? 0),
+            acc: Number(p.accuracy ?? p.success_rate ?? p.acc ?? 0),
+          }))
+          .filter((p) => Number.isFinite(p.cov) && Number.isFinite(p.acc))
+          .sort((a, b) => a.cov - b.cov);
+
+        if (pts.length === 0) return;
+        const polyPts = pts.map((p) => {
+          const cx = pad.l + Math.min(1, Math.max(0, p.cov > 1 ? p.cov / 100 : p.cov)) * plotW;
+          const cy = pad.t + (1 - Math.min(1, Math.max(0, p.acc > 1 ? p.acc / 100 : p.acc))) * plotH;
+          return `${cx.toFixed(1)},${cy.toFixed(1)}`;
+        });
+        svg.appendChild(svgEl("polyline", {
+          points: polyPts.join(" "),
+          fill: "none",
+          stroke: color,
+          "stroke-width": 2.2,
+        }));
+        for (const ptStr of polyPts) {
+          const [cx, cy] = ptStr.split(",");
+          svg.appendChild(svgEl("circle", { cx, cy, r: 3.2, fill: color }));
+        }
+        const legX = pad.l + 10 + idx * 105;
+        svg.appendChild(svgEl("rect", {
+          x: legX, y: 6, width: 10, height: 10, rx: 2, fill: color,
+        }));
+        const legText = svgEl("text", {
+          x: legX + 14, y: 15, fill: "#cbd5e1", "font-size": 10,
+          "font-family": "ui-monospace, monospace",
+        });
+        legText.textContent = name.slice(0, 12);
+        svg.appendChild(legText);
+      });
+    }
+
+    function renderSweepResults(result) {
+      state.lastSweepResult = result;
+      const tbody = $("sweep-results-tbody");
+      tbody.innerHTML = "";
+      const rows = result.rows || result.metrics || result.summary || [];
+      if (!Array.isArray(rows) || rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="11" class="hint">Sweep completed with no metric rows.</td></tr>`;
+      } else {
+        for (const row of rows) {
+          const tr = document.createElement("tr");
+          const s5 = row.success_5m ?? row.success_at_5m;
+          const s10 = row.success_10m ?? row.success_at_10m;
+          const s25 = row.success_25m ?? row.success_at_25m;
+          const s50 = row.success_50m ?? row.success_at_50m;
+          const ci = row.wilson_95_ci ?? row.ci_95 ?? row.r_at_1_ci ?? null;
+          tr.innerHTML = `
+            <td>${escHtml(row.condition || "default")}</td>
+            <td>${escHtml(row.descriptor || "—")}</td>
+            <td>${fmtPct(row.r_at_1)}</td>
+            <td>${fmtPct(row.r_at_5)}</td>
+            <td>${fmtPct(row.r_at_10)}</td>
+            <td>${fmtPct(s5)}</td>
+            <td>${fmtPct(s10)}</td>
+            <td>${fmtPct(s25)}</td>
+            <td>${fmtPct(s50)}</td>
+            <td>${escHtml(fmtCi(ci))}</td>
+            <td>${escHtml(row.num_queries ?? row.n ?? "—")}</td>
+          `;
+          tbody.appendChild(tr);
+        }
+      }
+      $("sweep-summary-meta").textContent = `${rows.length} row(s)`;
+      const curve = result.coverage_accuracy_curve || result.coverage_curve || [];
+      renderCoverageCurve(curve);
+      const count = Array.isArray(curve) ? curve.length : Object.keys(curve || {}).length;
+      $("coverage-caption").textContent = count > 0
+        ? "Plotted selective localization curve from completed sweep."
+        : "Sweep completed without coverage-accuracy curve points.";
+    }
+
+    function stopPolling() {
+      if (state.pollTimer !== null) {
+        clearTimeout(state.pollTimer);
+        state.pollTimer = null;
+      }
+      $("btn-stop-poll").disabled = true;
+    }
+
+    async function pollSweepJob(jobId) {
+      try {
+        const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+
+        const prog = Math.round(Math.min(1, Math.max(0, Number(data.progress || 0))) * 100);
+        $("sweep-progress-bar").style.width = `${prog}%`;
+        $("sweep-progress-text").textContent = `${prog}%`;
+        $("sweep-status").textContent = `Status: ${data.status}`;
+
+        if (data.status === "completed") {
+          stopPolling();
+          $("btn-run-sweep").disabled = false;
+          if (data.result) renderSweepResults(data.result);
+          return;
+        }
+        if (data.status === "failed") {
+          stopPolling();
+          $("btn-run-sweep").disabled = false;
+          $("sweep-status").textContent = `Failed: ${data.error || "unknown error"}`;
+          return;
+        }
+        state.pollTimer = setTimeout(() => pollSweepJob(jobId), 500);
+      } catch (err) {
+        stopPolling();
+        $("btn-run-sweep").disabled = false;
+        $("sweep-status").textContent = `Polling error: ${err.message}`;
+      }
+    }
+
+    async function startSweep() {
+      if (state.mode !== "live") return;
+      stopPolling();
+      const descriptors = [...document.querySelectorAll("input[name='sweep_descriptors']:checked")]
+        .map((el) => el.value);
+      const conditions = [...document.querySelectorAll("input[name='sweep_conditions']:checked")]
+        .map((el) => el.value);
+      if (descriptors.length === 0) {
+        $("sweep-status").textContent = "Select at least one descriptor.";
+        return;
+      }
+      if (conditions.length === 0) {
+        $("sweep-status").textContent = "Select at least one condition.";
+        return;
+      }
+
+      $("btn-run-sweep").disabled = true;
+      $("btn-stop-poll").disabled = false;
+      $("sweep-progress-bar").style.width = "5%";
+      $("sweep-progress-text").textContent = "5%";
+      $("sweep-status").textContent = "Submitting sweep job...";
+
+      try {
+        const resp = await fetch("/api/sweep", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            num_frames: Number($("sweep-num-frames").value || 20),
+            conditions,
+            descriptors,
+            seed: Number($("sweep-seed").value || 0),
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        state.activeJobId = data.job_id;
+        $("sweep-job-id").textContent = `Job: ${data.job_id}`;
+        $("sweep-status").textContent = `Status: ${data.status || "queued"}`;
+        pollSweepJob(data.job_id);
+      } catch (err) {
+        stopPolling();
+        $("btn-run-sweep").disabled = false;
+        $("sweep-status").textContent = `Sweep unavailable: ${err.message}`;
+      }
+    }
+
+    function formatStatCard(obj) {
+      if (obj === null || obj === undefined) return "—";
+      if (typeof obj !== "object") return String(obj);
+      return Object.entries(obj)
+        .map(([k, v]) => `${k}: ${typeof v === "number" ? Number(v).toFixed(4) : JSON.stringify(v)}`)
+        .join("\n");
+    }
+
+    async function runComparison() {
+      const runA = $("compare-run-a").value;
+      const runB = $("compare-run-b").value;
+      const metric = $("compare-metric").value;
+      if (!runA || !runB) {
+        $("compare-hint").textContent = "Select both Run A and Run B first.";
+        return;
+      }
+      $("btn-compare").disabled = true;
+      $("compare-hint").textContent = "Running paired statistical tests...";
+      try {
+        const resp = await fetch("/api/compare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ run_a: runA, run_b: runB, metric }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        $("stat-mcnemar").textContent = formatStatCard(data.mcnemar);
+        $("stat-wilcoxon").textContent = formatStatCard(data.wilcoxon);
+        $("stat-holm").textContent = formatStatCard(data.holm);
+        $("stat-tost").textContent = formatStatCard(data.tost);
+        $("compare-hint").textContent = `Compared ${runA} vs ${runB} on ${metric}.`;
+      } catch (err) {
+        $("compare-hint").textContent = `Comparison failed: ${err.message}`;
+      } finally {
+        $("btn-compare").disabled = false;
+      }
+    }
+
+    async function exportConfig() {
+      const payload = {
+        ...collectInspectorParams(state.lastPoint, state.lastHeading),
+        source: $("ctrl-source").value,
+        split: $("ctrl-source-split").value,
+        num_frames: Number($("sweep-num-frames").value || 20),
+        seed: Number($("sweep-seed").value || 0),
+        descriptors: [...document.querySelectorAll("input[name='sweep_descriptors']:checked")]
+          .map((el) => el.value),
+        conditions: [...document.querySelectorAll("input[name='sweep_conditions']:checked")]
+          .map((el) => el.value),
+      };
+      $("btn-export-config").disabled = true;
+      $("export-hint").textContent = "Generating YAML and CLI commands...";
+      try {
+        const resp = await fetch("/api/export-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        if (data.yaml) $("export-yaml").textContent = data.yaml;
+        if (data.colab_command) $("export-colab-cmd").textContent = data.colab_command;
+        if (data.local_command) $("export-local-cmd").textContent = data.local_command;
+        $("export-hint").textContent = "Config exported and ready to copy.";
+      } catch (err) {
+        $("export-hint").textContent = `Export unavailable: ${err.message}`;
+      } finally {
+        $("btn-export-config").disabled = false;
+      }
+    }
+
+    async function copyText(elementId, btnId) {
+      const text = $(elementId).textContent || "";
+      const btn = $(btnId);
+      const orig = btn.textContent;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        btn.textContent = "Copied!";
+      } catch (_err) {
+        btn.textContent = "Copy Failed";
+      }
+      setTimeout(() => { btn.textContent = orig; }, 1200);
+    }
+
+    function resetControls() {
+      $("ctrl-top-k").value = "3";
+      $("val-top-k").textContent = "3";
+      $("ctrl-stage3").value = "none";
+      $("ctrl-stage4").value = "none";
+      $("ctrl-thresh").value = "0.0";
+      $("val-thresh").textContent = "0.00";
+      $("ctrl-rotation-mode").value = "random";
+      $("ctrl-rotation-deg").value = "45";
+      $("val-rotation-deg").textContent = "45°";
+      syncRotationModeUI();
+      $("ctrl-heading-err").value = "0";
+      $("val-heading-err").textContent = "0°";
+      $("ctrl-alt-err").value = "0";
+      $("val-alt-err").textContent = "0 m";
+      $("ctrl-pitch").value = "0";
+      $("val-pitch").textContent = "0°";
+      $("ctrl-roll").value = "0";
+      $("val-roll").textContent = "0°";
+      $("ctrl-defocus").value = "0";
+      $("val-defocus").textContent = "0.00";
+      $("ctrl-motion-mode").value = "px";
+      syncMotionModeUI();
+      $("ctrl-motion-px").value = "0";
+      $("val-motion-px").textContent = "0.0 px";
+      $("ctrl-motion-angle").value = "0";
+      $("val-motion-angle").textContent = "0°";
+      $("ctrl-speed").value = "0";
+      $("val-speed").textContent = "0 m/s";
+      $("ctrl-exposure").value = "0";
+      $("val-exposure").textContent = "0.000 s";
+      $("ctrl-bright").value = "1.0";
+      $("val-bright").textContent = "1.00x";
+      $("ctrl-snr").value = "";
+      $("ctrl-noise").value = "0";
+      $("val-noise").textContent = "0";
+      $("ctrl-packet-loss").value = "0";
+      $("val-packet-loss").textContent = "0.00";
+      $("ctrl-radius").value = "";
+      $("ctrl-frames-since-fix").value = "0";
+      $("val-frames-since-fix").textContent = "0";
+      $("ctrl-tx-interval").value = "1";
+      $("val-tx-interval").textContent = "1 s";
+      $("ctrl-max-speed").value = "15";
+      $("val-max-speed").textContent = "15 m/s";
+      for (const key of MANIPULATION_KEYS) {
+        $(`toggle-${key}`).checked = false;
+      }
+      syncManipulationsUI();
+      if (state.mode === "static") {
+        renderStaticScenario();
+      } else {
+        runLocalization(state.lastPoint, state.lastHeading);
+      }
+    }
+
+    function disableLiveOnlyControls() {
+      const liveIds = [
+        "ctrl-top-k", "ctrl-stage3", "ctrl-stage4", "ctrl-alt-err", "ctrl-pitch", "ctrl-roll",
+        "ctrl-defocus", "ctrl-motion-mode", "ctrl-motion-px", "ctrl-motion-angle",
+        "ctrl-speed", "ctrl-exposure", "ctrl-bright", "ctrl-snr", "ctrl-noise",
+        "ctrl-packet-loss", "ctrl-frames-since-fix", "ctrl-tx-interval", "ctrl-max-speed",
+        "toggle-rotation", "ctrl-rotation-mode", "ctrl-rotation-deg",
+        "toggle-tilt", "toggle-alt", "toggle-defocus", "toggle-motion",
+        "toggle-bright", "toggle-noise", "toggle-comms",
+        "btn-load-scene", "ctrl-source", "ctrl-source-split", "ctrl-source-stub",
+        "btn-run-sweep", "btn-compare", "btn-export-config",
+      ];
+      for (const id of liveIds) {
+        const el = $(id);
+        if (el) el.disabled = true;
+      }
+      const fieldIds = [
+        "field-stage3", "field-stage4", "field-alt-err", "field-pitch", "field-roll",
+        "field-defocus", "field-motion-px", "field-motion-angle", "field-speed", "field-exposure",
+        "field-bright", "field-snr", "field-noise", "field-packet-loss",
+        "field-frames-since-fix", "field-tx-interval", "field-max-speed",
+        "card-rotation", "field-rotation-deg",
+        "card-tilt", "card-alt", "card-defocus", "card-motion",
+        "card-bright", "card-noise", "card-comms",
+      ];
+      for (const id of fieldIds) {
+        const el = $(id);
+        if (el) el.classList.add("disabled");
+      }
+    }
+
     async function init() {
-      // Try live local PyTorch API first; fall back to static Vercel demo_data.json.
+      renderCoverageCurve([]);
+
+      // Try live local/Colab API first; fall back to static Vercel demo_data.json.
       try {
         const resp = await fetch("/api/state");
         if (resp.ok) {
           const data = await resp.json();
           state.mode = "live";
           $("badge-mode").innerHTML = "Mode: <strong>Live PyTorch</strong>";
-          $("map-hint").textContent = "Click anywhere on the map to run live PyTorch localization";
+          $("map-hint").textContent = "Click anywhere on the map to run live localization";
           applyMapHeader(data.map, data.artifacts);
+          await Promise.all([fetchBackendInfo(), fetchSources()]);
           await runLocalization(null, null);
           return;
         }
@@ -769,12 +2536,14 @@
       state.staticBundle = bundle;
       state.staticPointId = 0;
 
+      $("status-dot").classList.add("static");
       const badge = $("badge-mode");
       badge.classList.add("mode-static");
       badge.innerHTML = "Mode: <strong>Static Snapshot (Vercel)</strong>";
-      $("map-hint").textContent = "Click any sample pin on the map (or Next UAV Frame) to inspect precomputed DINOv2 results";
+      $("badge-backend").innerHTML = "Backend: <strong>Static Demo</strong>";
+      $("map-hint").textContent = "Click any sample pin on the map (or Next Sample UAV Frame) to inspect precomputed DINOv2 results";
       $("btn-random").textContent = "Next Sample UAV Frame";
-      $("btn-rerun").textContent = "Reset Controls";
+      $("btn-rerun").textContent = "Re-render Sample";
 
       // Configure radius options to match exported static bundle
       const radSel = $("ctrl-radius");
@@ -791,15 +2560,17 @@
       $("ctrl-heading-err").max = String(Math.max(...herrs));
       $("ctrl-heading-err").step = "10";
 
-      // Noise & brightness perturbations require live backend
-      $("ctrl-noise").disabled = true;
-      $("ctrl-bright").disabled = true;
-      $("field-noise").classList.add("disabled");
-      $("field-bright").classList.add("disabled");
-
+      disableLiveOnlyControls();
       applyMapHeader(bundle.map, bundle.artifacts);
       renderStaticScenario();
     }
+
+    // Event wiring
+    $("tab-inspector").addEventListener("click", () => switchTab("inspector"));
+    $("tab-sweep").addEventListener("click", () => switchTab("sweep"));
+
+    $("ctrl-source").addEventListener("change", updateSourceHint);
+    $("btn-load-scene").addEventListener("click", loadSelectedScene);
 
     $("map-stage").addEventListener("click", (ev) => {
       if (!state.map) return;
@@ -817,40 +2588,102 @@
         runLocalization(null, null);
       }
     });
-
     $("btn-rerun").addEventListener("click", () => {
       if (state.mode === "static") {
-        $("ctrl-heading-err").value = "0";
-        $("val-heading-err").textContent = "0°";
-        $("ctrl-radius").value = "";
-        $("ctrl-thresh").value = "0";
-        $("val-thresh").textContent = "0.00";
         renderStaticScenario();
       } else {
         runLocalization(state.lastPoint, state.lastHeading);
       }
     });
+    $("btn-reset").addEventListener("click", resetControls);
 
     $("ctrl-desc").addEventListener("change", () => {
       if (state.mode === "static") renderStaticScenario();
     });
     $("ctrl-radius").addEventListener("change", () => {
+      updateEffectiveRadiusPreview();
       if (state.mode === "static") renderStaticScenario();
     });
-    $("ctrl-heading-err").addEventListener("input", (e) => {
-      $("val-heading-err").textContent = `${e.target.value}°`;
-      if (state.mode === "static") renderStaticScenario();
+    $("ctrl-rotation-mode").addEventListener("change", () => {
+      syncRotationModeUI();
+      syncManipulationsUI();
+      if (state.mode === "live" && isManipEnabled("rotation")) {
+        const h = $("ctrl-rotation-mode").value === "manual"
+          ? Number($("ctrl-rotation-deg").value)
+          : null;
+        runLocalization(state.lastPoint, h);
+      }
     });
-    $("ctrl-noise").addEventListener("input", (e) => {
-      $("val-noise").textContent = e.target.value;
+    $("ctrl-motion-mode").addEventListener("change", () => {
+      syncMotionModeUI();
+      if (isManipEnabled("motion")) seedManipDefault("motion");
+      syncManipulationsUI();
     });
-    $("ctrl-bright").addEventListener("input", (e) => {
-      $("val-bright").textContent = `${Number(e.target.value).toFixed(2)}x`;
+    $("ctrl-snr").addEventListener("change", syncManipulationsUI);
+
+    for (const key of MANIPULATION_KEYS) {
+      $(`toggle-${key}`).addEventListener("change", () => {
+        if (isManipEnabled(key)) seedManipDefault(key);
+        syncManipulationsUI();
+        if (state.mode === "static") {
+          if (key === "heading") renderStaticScenario();
+        } else if (key === "rotation") {
+          const h = isManipEnabled("rotation")
+            ? ($("ctrl-rotation-mode").value === "manual"
+              ? Number($("ctrl-rotation-deg").value)
+              : null)
+            : 0.0;
+          runLocalization(state.lastPoint, h);
+        } else {
+          runLocalization(state.lastPoint, state.lastHeading);
+        }
+      });
+    }
+
+    const sliderBindings = [
+      ["ctrl-top-k", "val-top-k", (v) => v],
+      ["ctrl-rotation-deg", "val-rotation-deg", (v) => `${v}°`],
+      ["ctrl-heading-err", "val-heading-err", (v) => `${v}°`],
+      ["ctrl-alt-err", "val-alt-err", (v) => `${v} m`],
+      ["ctrl-pitch", "val-pitch", (v) => `${v}°`],
+      ["ctrl-roll", "val-roll", (v) => `${v}°`],
+      ["ctrl-defocus", "val-defocus", (v) => Number(v).toFixed(2)],
+      ["ctrl-motion-px", "val-motion-px", (v) => `${Number(v).toFixed(1)} px`],
+      ["ctrl-motion-angle", "val-motion-angle", (v) => `${v}°`],
+      ["ctrl-speed", "val-speed", (v) => `${v} m/s`],
+      ["ctrl-exposure", "val-exposure", (v) => `${Number(v).toFixed(3)} s`],
+      ["ctrl-bright", "val-bright", (v) => `${Number(v).toFixed(2)}x`],
+      ["ctrl-noise", "val-noise", (v) => v],
+      ["ctrl-packet-loss", "val-packet-loss", (v) => Number(v).toFixed(2)],
+      ["ctrl-frames-since-fix", "val-frames-since-fix", (v) => v],
+      ["ctrl-tx-interval", "val-tx-interval", (v) => `${v} s`],
+      ["ctrl-max-speed", "val-max-speed", (v) => `${v} m/s`],
+      ["ctrl-thresh", "val-thresh", (v) => Number(v).toFixed(2)],
+    ];
+    for (const [id, outId, fmt] of sliderBindings) {
+      $(id).addEventListener("input", (e) => {
+        $(outId).textContent = fmt(e.target.value);
+        syncManipulationsUI();
+        if (state.mode === "static" && (id === "ctrl-heading-err" || id === "ctrl-thresh")) {
+          renderStaticScenario();
+        }
+      });
+    }
+
+    syncRotationModeUI();
+    syncManipulationsUI();
+
+    $("btn-run-sweep").addEventListener("click", startSweep);
+    $("btn-stop-poll").addEventListener("click", () => {
+      stopPolling();
+      $("btn-run-sweep").disabled = false;
+      $("sweep-status").textContent = "Polling stopped";
     });
-    $("ctrl-thresh").addEventListener("input", (e) => {
-      $("val-thresh").textContent = Number(e.target.value).toFixed(2);
-      if (state.mode === "static") renderStaticScenario();
-    });
+    $("btn-compare").addEventListener("click", runComparison);
+    $("btn-export-config").addEventListener("click", exportConfig);
+    $("btn-copy-yaml").addEventListener("click", () => copyText("export-yaml", "btn-copy-yaml"));
+    $("btn-copy-colab").addEventListener("click", () => copyText("export-colab-cmd", "btn-copy-colab"));
+    $("btn-copy-local").addEventListener("click", () => copyText("export-local-cmd", "btn-copy-local"));
 
     init();
   </script>

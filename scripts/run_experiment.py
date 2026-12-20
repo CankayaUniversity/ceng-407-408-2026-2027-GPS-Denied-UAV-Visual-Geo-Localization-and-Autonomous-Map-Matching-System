@@ -27,7 +27,12 @@ from uav_geoloc.feature_cache import (
     guard_experiment_split,
 )
 from uav_geoloc.features import DinoV2Extractor, VladPCA
-from uav_geoloc.perturbations import apply_tilt_perturbation
+from uav_geoloc.perturbations import (
+    apply_gaussian_blur,
+    apply_motion_blur,
+    apply_tilt_perturbation,
+    motion_blur_length_px,
+)
 from uav_geoloc.retrieval import TileRetriever, compute_retrieval_recall, preprocess_query
 
 ExtractorFn = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
@@ -90,6 +95,19 @@ def evaluate_scene(
                 )
             else:
                 base_img = q.image
+            if cond.motion_blur_px > 0.0:
+                motion_px = cond.motion_blur_px
+            elif cond.speed_mps > 0.0:
+                query_mpp = q.footprint_m / q.image.shape[1]
+                motion_px = motion_blur_length_px(cond.speed_mps, cond.exposure_s, query_mpp)
+            else:
+                motion_px = 0.0
+            if motion_px > 0.0:
+                base_img = apply_motion_blur(
+                    base_img, motion_px, angle_deg=cond.motion_blur_angle_deg
+                )
+            if cond.defocus_blur_sigma > 0.0:
+                base_img = apply_gaussian_blur(base_img, cond.defocus_blur_sigma)
             noisy = base_img * cond.brightness_gain + local.normal(0, 1, base_img.shape) * (
                 cond.noise_sigma
             )
