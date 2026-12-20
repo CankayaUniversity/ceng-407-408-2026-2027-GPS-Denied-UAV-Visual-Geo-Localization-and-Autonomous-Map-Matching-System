@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -49,10 +50,40 @@ class ConditionConfig:
     brightness_gain: float = 1.0
     pitch_deg: float = 0.0
     roll_deg: float = 0.0
+    defocus_blur_sigma: float = 0.0
+    motion_blur_px: float = 0.0
+    motion_blur_angle_deg: float = 0.0
+    speed_mps: float = 0.0
+    exposure_s: float = 0.0
 
     def __post_init__(self) -> None:
         validate_tilt_angle(self.pitch_deg, "pitch_deg")
         validate_tilt_angle(self.roll_deg, "roll_deg")
+        for field_name in (
+            "defocus_blur_sigma",
+            "motion_blur_px",
+            "speed_mps",
+            "exposure_s",
+        ):
+            val = float(getattr(self, field_name))
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(
+                    f"{field_name} must be finite and non-negative, got {getattr(self, field_name)}"
+                )
+        angle = float(self.motion_blur_angle_deg)
+        if not math.isfinite(angle):
+            raise ValueError(
+                f"motion_blur_angle_deg must be finite, got {self.motion_blur_angle_deg}"
+            )
+        has_px = self.motion_blur_px > 0.0
+        has_speed = self.speed_mps > 0.0
+        has_exposure = self.exposure_s > 0.0
+        if has_px and (has_speed or has_exposure):
+            raise ValueError("Specify either motion_blur_px or (speed_mps, exposure_s), not both")
+        if has_speed != has_exposure:
+            raise ValueError(
+                "Both speed_mps and exposure_s must be positive for physical motion blur"
+            )
 
 
 @dataclass(frozen=True)
@@ -154,6 +185,11 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
             brightness_gain=float(c.get("brightness_gain", 1.0)),
             pitch_deg=float(c.get("pitch_deg", 0.0)),
             roll_deg=float(c.get("roll_deg", 0.0)),
+            defocus_blur_sigma=float(c.get("defocus_blur_sigma", 0.0)),
+            motion_blur_px=float(c.get("motion_blur_px", 0.0)),
+            motion_blur_angle_deg=float(c.get("motion_blur_angle_deg", 0.0)),
+            speed_mps=float(c.get("speed_mps", 0.0)),
+            exposure_s=float(c.get("exposure_s", 0.0)),
         )
         for c in conds_raw
     )
