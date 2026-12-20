@@ -32,6 +32,8 @@ conditions:
     noise_sigma: 5.0
   - name: noise_15
     noise_sigma: 15.0
+  - name: ideal_R500m
+    search_radius_m: 500.0
   - name: ideal_R250m
     search_radius_m: 250.0
   - name: ideal_R100m

@@ -13,6 +13,7 @@ dependencies = [
     "rasterio>=1.4",
     "pyyaml>=6.0.4",
     "python-dotenv>=1.2.4",
+    "faiss-cpu>=1.16.1",
 ]
 
 [project.optional-dependencies]

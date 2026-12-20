@@ -133,3 +133,4 @@ def test_run_experiment_logs_results_with_stub_extractor(tmp_path: Path) -> None
     assert data["split"] == "dev"
     assert "commit_hash" in data
     assert len(data["metrics"]) == 4  # 2 conditions x 2 descriptors
+    assert all("r_at_10" in m for m in data["metrics"])
