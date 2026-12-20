@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from uav_geoloc.config import (
 )
 from uav_geoloc.datasets import DatasetScene, load_dataset
 from uav_geoloc.features import DinoV2Extractor, VladPCA
+from uav_geoloc.perturbations import apply_tilt_perturbation
 from uav_geoloc.retrieval import TileRetriever, compute_retrieval_recall, preprocess_query
 
 ExtractorFn = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
@@ -69,7 +71,17 @@ def evaluate_scene(
         queries: list[np.ndarray] = []
         priors: list[tuple[float, float] | None] = []
         for q in scene.queries:
-            noisy = q.image * cond.brightness_gain + local.normal(0, 1, q.image.shape) * (
+            if cond.pitch_deg != 0.0 or cond.roll_deg != 0.0:
+                q_fov_deg = math.degrees(2.0 * math.atan(q.footprint_m / (2.0 * q.altitude_m)))
+                base_img = apply_tilt_perturbation(
+                    q.image,
+                    pitch_deg=cond.pitch_deg,
+                    roll_deg=cond.roll_deg,
+                    fov_deg=q_fov_deg,
+                )
+            else:
+                base_img = q.image
+            noisy = base_img * cond.brightness_gain + local.normal(0, 1, base_img.shape) * (
                 cond.noise_sigma
             )
             noisy_u8 = np.clip(noisy, 0, 255).astype(np.uint8)

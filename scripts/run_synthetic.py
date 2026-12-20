@@ -11,6 +11,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from uav_geoloc.features import DinoV2Extractor, VladPCA, gem_pool, l2_normalize
+from uav_geoloc.perturbations import apply_tilt_perturbation
 from uav_geoloc.retrieval import TileRetriever, compute_retrieval_recall, preprocess_query
 from uav_geoloc.synthetic import make_world, render_frame
 from uav_geoloc.tiling import ground_footprint_m, make_tiles
@@ -18,17 +19,21 @@ from uav_geoloc.tiling import ground_footprint_m, make_tiles
 RESOLUTION = 0.5  # metres per map pixel
 ALTITUDE, FOV = 80.0, 70.0
 
-# name, heading error (deg), search radius (m, None = whole map), noise sigma, brightness
-CONDITIONS: list[tuple[str, float, float | None, float, float]] = [
-    ("ideal", 0.0, None, 0.0, 1.0),
-    ("heading 10", 10.0, None, 0.0, 1.0),
-    ("heading 30", 30.0, None, 0.0, 1.0),
-    ("brightness +20%", 0.0, None, 0.0, 1.2),
-    ("noise 5", 0.0, None, 5.0, 1.0),
-    ("noise 15", 0.0, None, 15.0, 1.0),
-    ("ideal, R=500 m", 0.0, 500.0, 0.0, 1.0),
-    ("ideal, R=250 m", 0.0, 250.0, 0.0, 1.0),
-    ("ideal, R=100 m", 0.0, 100.0, 0.0, 1.0),
+# name, heading error (deg), search radius (m, None = whole map), noise sigma, brightness,
+# pitch (deg), roll (deg)
+CONDITIONS: list[tuple[str, float, float | None, float, float, float, float]] = [
+    ("ideal", 0.0, None, 0.0, 1.0, 0.0, 0.0),
+    ("heading 10", 10.0, None, 0.0, 1.0, 0.0, 0.0),
+    ("heading 30", 30.0, None, 0.0, 1.0, 0.0, 0.0),
+    ("brightness +20%", 0.0, None, 0.0, 1.2, 0.0, 0.0),
+    ("noise 5", 0.0, None, 5.0, 1.0, 0.0, 0.0),
+    ("noise 15", 0.0, None, 15.0, 1.0, 0.0, 0.0),
+    ("ideal, R=500 m", 0.0, 500.0, 0.0, 1.0, 0.0, 0.0),
+    ("ideal, R=250 m", 0.0, 250.0, 0.0, 1.0, 0.0, 0.0),
+    ("ideal, R=100 m", 0.0, 100.0, 0.0, 1.0, 0.0, 0.0),
+    ("pitch 5", 0.0, None, 0.0, 1.0, 5.0, 0.0),
+    ("pitch 10", 0.0, None, 0.0, 1.0, 10.0, 0.0),
+    ("roll 10", 0.0, None, 0.0, 1.0, 0.0, 10.0),
 ]
 
 
@@ -140,12 +145,17 @@ def main() -> None:
     descriptor_keys = ("cls", "gem", *vlad_models.keys())
 
     print(f"{'condition':18s}{'desc':9s}{'R@1':>6s}{'R@5':>6s}{'R@10':>6s}")
-    for name, heading_error, radius, sigma, gain in CONDITIONS:
+    for name, heading_error, radius, sigma, gain, pitch_deg, roll_deg in CONDITIONS:
         local = np.random.default_rng(args.seed + 1)  # paired across conditions
         queries: list[np.ndarray] = []
         priors: list[tuple[float, float] | None] = []
         for frame, position, heading in zip(frames, truth, headings, strict=True):
-            noisy = frame * gain + local.normal(0, 1, frame.shape) * sigma
+            base_frame = (
+                apply_tilt_perturbation(frame, pitch_deg=pitch_deg, roll_deg=roll_deg, fov_deg=FOV)
+                if (pitch_deg != 0.0 or roll_deg != 0.0)
+                else frame
+            )
+            noisy = base_frame * gain + local.normal(0, 1, base_frame.shape) * sigma
             noisy = np.clip(noisy, 0, 255).astype(np.uint8)
             error = heading_error * local.choice([-1, 1])
             queries.append(preprocess_query(noisy, heading + error))
