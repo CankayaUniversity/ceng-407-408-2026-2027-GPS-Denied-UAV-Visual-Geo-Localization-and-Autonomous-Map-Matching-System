@@ -1,5 +1,11 @@
 """Web-based Ground Control Station (GCS) visualization interface (WP6)."""
 
+from uav_geoloc.gcs_ui.backends import (
+    BackendError,
+    ExecutionBackend,
+    LocalBackend,
+    RemoteHTTPBackend,
+)
 from uav_geoloc.gcs_ui.engine import (
     GCSSceneEngine,
     load_experiment_artifacts,
@@ -10,6 +16,7 @@ from uav_geoloc.gcs_ui.schema import (
     GCSArtifactPayload,
     LocalizationPayload,
     MapMetadataPayload,
+    PerturbationStepPayload,
     TileCandidatePayload,
     encode_png_bytes,
     encode_png_data_url,
@@ -22,13 +29,20 @@ from uav_geoloc.gcs_ui.server import (
     dispatch_request,
     load_index_html,
 )
+from uav_geoloc.gcs_ui.sources import DataSourceRegistry
 
 __all__ = [
+    "BackendError",
+    "DataSourceRegistry",
+    "ExecutionBackend",
     "GCSArtifactPayload",
     "GCSHTTPServer",
     "GCSSceneEngine",
+    "LocalBackend",
     "LocalizationPayload",
     "MapMetadataPayload",
+    "PerturbationStepPayload",
+    "RemoteHTTPBackend",
     "TileCandidatePayload",
     "create_gcs_server",
     "dispatch_request",
