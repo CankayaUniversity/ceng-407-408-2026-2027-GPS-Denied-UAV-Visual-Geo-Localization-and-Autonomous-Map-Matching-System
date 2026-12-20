@@ -1,0 +1,222 @@
+# Private Google Colab MCP Setup & GPU Experiment Guide
+
+This guide explains how team members and AI coding agents can run GPU experiments
+(DINOv2, SuperPoint/LightGlue, RoMa, etc.) on **their own private Google Colab
+runtimes** via Model Context Protocol (MCP), while keeping all credentials,
+datasets, and outputs out of this public GitHub repository.
+
+## Security & Public-Repo Rules
+
+Because this repository is **public**, every contributor must follow these rules:
+
+- **Never commit** `.env`, OAuth tokens, GCP Application Default Credentials
+  (`application_default_credentials.json`), personal `COLAB_QUOTA_PROJECT` values,
+  or MCP client config files containing tokens/headers.
+- **Never commit** datasets, map tiles, model weights, FAISS indexes, or executed
+  notebooks with outputs (`data/`, `artifacts/`, `*.tif`, `*.pth`, `*.faiss`, etc.).
+- **Each contributor uses their own Google account & private Google Drive.**
+  Do not share OAuth tokens or service-account keys across the team.
+- **Data split discipline:** keep `dev`, `val`, and `test` regions geographically
+  disjoint and never touch the `test` split during development or tuning.
+
+---
+
+## Option A: Hosted Google Colab MCP (Recommended)
+
+Google provides a hosted Colab MCP endpoint at:
+
+```text
+https://colaboratory.googleapis.com/mcp
+```
+
+### 1. Enable the Colab API in Your Personal GCP Project
+
+1. Open Google Cloud Console and select (or create) a personal GCP project.
+2. Enable the **Colaboratory API** (`colaboratory.googleapis.com`):
+   ```bash
+   gcloud services enable colaboratory.googleapis.com --project="<YOUR_GCP_PROJECT_ID>"
+   ```
+3. Set `COLAB_QUOTA_PROJECT=<YOUR_GCP_PROJECT_ID>` in your **local** shell or
+   untracked `.env` file (see `.env.example`).
+
+### 2. Authenticate Locally with the `colaboratory` Scope
+
+Authenticate your local machine using your personal Google account (never store
+the resulting token in this repository):
+
+```bash
+gcloud auth application-default login \
+  --scopes="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/colaboratory"
+gcloud auth application-default set-quota-project "<YOUR_GCP_PROJECT_ID>"
+```
+
+### 3. Register the MCP Server in Your Local AI Client
+
+Add the hosted endpoint to your **user-local** MCP configuration (outside this
+repo — e.g., Antigravity MCP settings, `~/.claude.json`, or your IDE's user
+settings):
+
+```json
+{
+  "mcpServers": {
+    "google-colab": {
+      "url": "https://colaboratory.googleapis.com/mcp",
+      "headers": {
+        "x-goog-user-project": "<YOUR_GCP_PROJECT_ID>"
+      }
+    }
+  }
+}
+```
+
+> **Note:** Exact auth header/OAuth handling depends on your MCP client. If your
+> client supports OAuth natively for remote MCP URLs, follow its sign-in prompt
+> instead of pasting static bearer tokens into JSON files.
+
+---
+
+## Option B: Local CLI & MCP Bridge (`google-colab-cli` + `colab-mcp`)
+
+If you prefer a local stdio MCP server on **macOS** or **Windows WSL 2** (or if
+your MCP client does not yet support remote OAuth MCP endpoints), install
+`google-colab-cli` as an isolated user tool (do **not** add it to `pyproject.toml`):
+
+### 1. Install `google-colab-cli` with `uv`
+
+```bash
+uv tool install google-colab-cli
+```
+
+Verify installation and sign in with your Google account:
+
+```bash
+colab auth
+colab sessions
+```
+
+On **Windows WSL 2**, if the OAuth browser window does not open automatically,
+copy the printed login URL into your Windows browser and complete sign-in there.
+
+### 2. Wire the Local MCP Bridge
+
+Configure your user-local MCP client to launch `colab-mcp` via `uvx`:
+
+```json
+{
+  "mcpServers": {
+    "google-colab-local": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/googlecolab/colab-mcp",
+        "colab-mcp"
+      ]
+    }
+  }
+}
+```
+
+---
+
+## Private Google Drive Layout & `.env`
+
+Mount your private Google Drive in Colab (`drive.mount('/content/drive')`) and
+organize your private experiment folder as:
+
+```text
+/content/drive/MyDrive/uav-geoloc/
+├── .env                  # Private runtime paths (never commit)
+├── data/                 # Datasets (e.g. swissimage/dev/orthophoto.tif)
+├── artifacts/            # Experiment outputs (<run>/results.json)
+└── cache/
+    └── torch/            # Persisted DINOv2 / PyTorch Hub weights (TORCH_HOME)
+```
+
+Create `/content/drive/MyDrive/uav-geoloc/.env` from `.env.example`:
+
+```dotenv
+UAV_GEOLOC_DATA_DIR=/content/drive/MyDrive/uav-geoloc/data
+UAV_GEOLOC_ARTIFACTS_DIR=/content/drive/MyDrive/uav-geoloc/artifacts
+TORCH_HOME=/content/drive/MyDrive/uav-geoloc/cache/torch
+```
+
+---
+
+## Running Reproducible Experiments on Colab
+
+Colab ships with a pre-installed, CUDA-matched `torch` + `numpy` stack. Reinstalling
+`torch` via `uv sync` or `pip install -e .` is slow and can break CUDA wheel
+compatibility.
+
+Use `scripts/colab_run.py` instead — it reads non-PyTorch dependencies dynamically
+from `pyproject.toml` (skipping `torch`, `torchvision`, `torchaudio`, and `numpy`),
+registers `uav_geoloc` with `pip install --no-deps -e .`, verifies Python >= 3.12,
+pre-loads `.env` variables (including `TORCH_HOME`) into the child environment
+before `torch` is imported, and invokes `scripts/run_experiment.py`.
+
+### 1. Mount Drive & Clone the Repo in a Colab Cell
+
+```python
+from google.colab import drive
+
+drive.mount("/content/drive")
+```
+
+```bash
+git clone https://github.com/CankayaUniversity/ceng-407-408-2026-2027-GPS-Denied-UAV-Visual-Geo-Localization-and-Autonomous-Map-Matching-System.git /content/uav-geoloc
+cd /content/uav-geoloc
+```
+
+### 2. Preview Commands First (`--dry-run`)
+
+```bash
+python scripts/colab_run.py \
+  --config configs/swissimage_dev.yaml \
+  --dry-run
+```
+
+### 3. Run the Experiment
+
+Smoke test on synthetic data:
+
+```bash
+python scripts/colab_run.py \
+  --config configs/synthetic.yaml \
+  --env-file /content/drive/MyDrive/uav-geoloc/.env
+```
+
+Dev-split orthophoto baseline:
+
+```bash
+python scripts/colab_run.py \
+  --config configs/swissimage_dev.yaml \
+  --env-file /content/drive/MyDrive/uav-geoloc/.env
+```
+
+On subsequent runs in the same Colab runtime, pass `--skip-install` to jump
+straight to `scripts/run_experiment.py`:
+
+```bash
+python scripts/colab_run.py \
+  --config configs/swissimage_dev.yaml \
+  --env-file /content/drive/MyDrive/uav-geoloc/.env \
+  --skip-install
+```
+
+Results (including commit hash, config snapshot, and recall metrics) are written to
+`${UAV_GEOLOC_ARTIFACTS_DIR}/<run_name>/results.json` on your private Google Drive.
+
+### 4. End-to-End Verification Checklist & Troubleshooting
+
+Before running full experiments on a new Colab runtime, verify:
+
+1. **Runtime Python & GPU:** confirm `python --version` is **3.12+** and
+   `python -c "import torch; print(torch.cuda.is_available())"` prints `True`.
+   (If Colab defaults to an older Python runtime, switch to a Python 3.12+
+   runtime — `scripts/colab_run.py` checks this up front.)
+2. **Smoke test:** run `configs/synthetic.yaml` and verify `results.json` is
+   created in your Drive `artifacts/` folder with a valid `commit_hash` and
+   recall metrics, and that DINOv2 weights are cached under `TORCH_HOME`.
+3. **MCP client differences:** exact OAuth / JSON config keys vary slightly
+   between Antigravity, Claude Code, and Cursor; consult your client's MCP docs
+   if remote OAuth headers differ.
