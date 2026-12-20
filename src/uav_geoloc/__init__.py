@@ -8,6 +8,11 @@ from uav_geoloc.features import (
     l2_normalize,
     vlad_encode,
 )
+from uav_geoloc.perturbations import (
+    MAX_TILT_DEG,
+    apply_tilt_perturbation,
+    tilt_homography,
+)
 from uav_geoloc.pose import (
     CandidatePoseResult,
     CandidateTile,
@@ -32,6 +37,7 @@ from uav_geoloc.retrieval import (
 __version__ = "0.1.0"
 
 __all__ = [
+    "MAX_TILT_DEG",
     "CandidatePoseResult",
     "CandidateTile",
     "DenseMatchResult",
@@ -45,6 +51,7 @@ __all__ = [
     "TileRetriever",
     "VladPCA",
     "__version__",
+    "apply_tilt_perturbation",
     "compute_retrieval_recall",
     "estimate_pose_from_candidates",
     "expand_radius",
@@ -54,5 +61,6 @@ __all__ = [
     "gem_pool",
     "l2_normalize",
     "preprocess_query",
+    "tilt_homography",
     "vlad_encode",
 ]
