@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +17,9 @@ from rasterio.transform import from_origin
 from uav_geoloc.datasets.swissimage import render_georeferenced_frame
 from uav_geoloc.maps import load_utm_map
 from uav_geoloc.matching import (
+    LocalMatcher,
     LocalMatchResult,
+    LoFTRMatcher,
     SuperPointLightGlueMatcher,
     rerank_candidates,
     verify_matches_ransac,
@@ -343,3 +347,300 @@ def test_superpoint_lightglue_adapter_on_synthetic_and_geotiff_crops(tmp_path: P
         SuperPointLightGlueMatcher(extractor=empty_sp)
     with pytest.raises(ValueError, match="HxWx3"):
         empty_adapter.match(np.zeros((32, 32), dtype=np.uint8), syn_crop)
+
+
+class _FakeLoFTR:
+    """Offline stand-in matching kornia.feature.LoFTR forward() contract."""
+
+    def __init__(
+        self,
+        keypoints0: np.ndarray,
+        keypoints1: np.ndarray,
+        confidence: np.ndarray | None = None,
+        *,
+        batch_indexes: np.ndarray | None = None,
+    ) -> None:
+        self.keypoints0 = keypoints0
+        self.keypoints1 = keypoints1
+        self.confidence = confidence
+        self.batch_indexes = batch_indexes
+        self.seen_inputs: list[dict[str, torch.Tensor]] = []
+        self.eval_called = False
+        self.moved_to: str | None = None
+
+    def eval(self) -> _FakeLoFTR:
+        self.eval_called = True
+        return self
+
+    def to(self, device: str) -> _FakeLoFTR:
+        self.moved_to = device
+        return self
+
+    def __call__(self, data: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        assert "image0" in data
+        assert "image1" in data
+        self.seen_inputs.append({"image0": data["image0"], "image1": data["image1"]})
+        out: dict[str, torch.Tensor] = {
+            "keypoints0": torch.from_numpy(self.keypoints0.astype(np.float32)),
+            "keypoints1": torch.from_numpy(self.keypoints1.astype(np.float32)),
+        }
+        if self.confidence is not None:
+            out["confidence"] = torch.from_numpy(self.confidence.astype(np.float32))
+        if self.batch_indexes is not None:
+            out["batch_indexes"] = torch.from_numpy(self.batch_indexes.astype(np.int64))
+        return out
+
+
+def test_loftr_lazy_loading_and_missing_kornia(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "kornia", None)
+    monkeypatch.setitem(sys.modules, "kornia.feature", None)
+
+    # Instantiation must NOT import kornia or trigger any weight download.
+    matcher = LoFTRMatcher(pretrained="outdoor", device="cpu")
+    assert matcher.pretrained == "outdoor"
+    assert matcher._model is None
+
+    # Only the first match() call attempts the optional import.
+    query = np.zeros((32, 32, 3), dtype=np.uint8)
+    tile = np.zeros((32, 32, 3), dtype=np.uint8)
+    with pytest.raises(ImportError, match="kornia"):
+        matcher.match(query, tile)
+
+    # Now inject a fake kornia.feature.LoFTR and verify lazy single instantiation.
+    init_calls: list[str] = []
+    created_models: list[_FakeLoFTR] = []
+    q_pts, t_pts = _make_similarity_correspondences(n_inliers=6, seed=31)
+    conf = np.linspace(0.5, 0.99, len(q_pts), dtype=np.float32)
+
+    class _FakeKorniaLoFTR(_FakeLoFTR):
+        def __init__(self, pretrained: str = "outdoor") -> None:
+            init_calls.append(pretrained)
+            super().__init__(q_pts, t_pts, conf)
+            created_models.append(self)
+
+    fake_kornia = types.ModuleType("kornia")
+    fake_feature = types.ModuleType("kornia.feature")
+    fake_feature.LoFTR = _FakeKorniaLoFTR  # type: ignore[attr-defined]
+    fake_kornia.feature = fake_feature  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "kornia", fake_kornia)
+    monkeypatch.setitem(sys.modules, "kornia.feature", fake_feature)
+
+    lazy_matcher = LoFTRMatcher(pretrained="indoor", device="cpu")
+    assert init_calls == []
+    assert lazy_matcher._model is None
+
+    res1 = lazy_matcher.match(query, tile)
+    res2 = lazy_matcher.match(query, tile)
+
+    assert init_calls == ["indoor"]
+    assert len(created_models) == 1
+    assert created_models[0].eval_called is True
+    assert created_models[0].moved_to == "cpu"
+    assert res1.num_matches == 6
+    assert res2.num_matches == 6
+
+
+def test_loftr_grayscale_conversion_and_device_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Build an image with pure RGB + white + black pixels to verify exact Rec. 601 weights.
+    query_uint8 = np.array(
+        [
+            [[255, 0, 0], [0, 255, 0], [0, 0, 255]],
+            [[255, 255, 255], [0, 0, 0], [128, 128, 128]],
+        ],
+        dtype=np.uint8,
+    )
+    tile_float = query_uint8.astype(np.float32) / 255.0
+    tile_float_255 = query_uint8.astype(np.float32)
+
+    expected_gray = np.array(
+        [
+            [0.299, 0.587, 0.114],
+            [1.0, 0.0, 128.0 / 255.0],
+        ],
+        dtype=np.float32,
+    )
+
+    fake_model = _FakeLoFTR(
+        np.empty((0, 2), dtype=np.float32),
+        np.empty((0, 2), dtype=np.float32),
+        np.empty((0,), dtype=np.float32),
+    )
+    matcher = LoFTRMatcher(device="cpu", model=fake_model)
+    matcher.match(query_uint8, tile_float)
+    matcher.match(tile_float_255, tile_float)
+
+    img0 = fake_model.seen_inputs[0]["image0"]
+    img1 = fake_model.seen_inputs[0]["image1"]
+    img0_255 = fake_model.seen_inputs[1]["image0"]
+
+    for tensor in (img0, img1, img0_255):
+        assert tensor.shape == (1, 1, 2, 3)
+        assert tensor.dtype == torch.float32
+        assert tensor.device.type == "cpu"
+        assert 0.0 <= float(tensor.min()) <= float(tensor.max()) <= 1.0
+        np.testing.assert_allclose(tensor[0, 0].numpy(), expected_gray, atol=1e-5)
+
+    # Automatic device selection follows torch.cuda.is_available().
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    cuda_matcher = LoFTRMatcher(pretrained="outdoor")
+    assert cuda_matcher.device == "cuda"
+
+    moved_devices: list[str] = []
+
+    class _DeviceRecordingLoFTR(_FakeLoFTR):
+        def __init__(self, pretrained: str = "outdoor") -> None:
+            super().__init__(
+                np.empty((0, 2), dtype=np.float32),
+                np.empty((0, 2), dtype=np.float32),
+                np.empty((0,), dtype=np.float32),
+            )
+
+        def to(self, device: str) -> _DeviceRecordingLoFTR:
+            moved_devices.append(device)
+            self.moved_to = device
+            return self
+
+    fake_kornia = types.ModuleType("kornia")
+    fake_feature = types.ModuleType("kornia.feature")
+    fake_feature.LoFTR = _DeviceRecordingLoFTR  # type: ignore[attr-defined]
+    fake_kornia.feature = fake_feature  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "kornia", fake_kornia)
+    monkeypatch.setitem(sys.modules, "kornia.feature", fake_feature)
+    cuda_matcher._ensure_model()
+    assert moved_devices == ["cuda"]
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    cpu_auto = LoFTRMatcher(pretrained="outdoor")
+    assert cpu_auto.device == "cpu"
+
+
+def test_loftr_output_shapes_dtypes_and_degenerate_cases() -> None:
+    query = np.zeros((48, 64, 3), dtype=np.uint8)
+    tile = np.zeros((48, 64, 3), dtype=np.uint8)
+
+    # Normal matches with batch_indexes filtering (keeps only batch 0).
+    q_pts, t_pts = _make_similarity_correspondences(n_inliers=8, seed=41)
+    conf = np.full(8, 0.85, dtype=np.float32)
+    batch_idx = np.array([0, 0, 1, 0, 0, 1, 0, 0], dtype=np.int64)
+    model = _FakeLoFTR(q_pts, t_pts, conf, batch_indexes=batch_idx)
+    matcher: LocalMatcher = LoFTRMatcher(device="cpu", model=model)
+
+    res = matcher.match(query, tile)
+    assert res.num_matches == 6
+    assert res.query_pts.shape == (6, 2)
+    assert res.tile_pts.shape == (6, 2)
+    assert res.query_pts.dtype == np.float64
+    assert res.tile_pts.dtype == np.float64
+    assert res.scores is not None
+    assert res.scores.shape == (6,)
+    assert res.scores.dtype == np.float64
+    keep = batch_idx == 0
+    np.testing.assert_allclose(res.query_pts, q_pts[keep], atol=1e-5)
+    np.testing.assert_allclose(res.tile_pts, t_pts[keep], atol=1e-5)
+
+    # Single-match edge case preserves (1, 2) and (1,) shapes.
+    one_model = _FakeLoFTR(q_pts[:1], t_pts[:1], conf[:1])
+    one_res = LoFTRMatcher(device="cpu", model=one_model).match(query, tile)
+    assert one_res.num_matches == 1
+    assert one_res.query_pts.shape == (1, 2)
+    assert one_res.tile_pts.shape == (1, 2)
+    assert one_res.scores is not None
+    assert one_res.scores.shape == (1,)
+
+    # Zero-match degenerate output.
+    empty_model = _FakeLoFTR(
+        np.empty((0, 2), dtype=np.float32),
+        np.empty((0, 2), dtype=np.float32),
+        np.empty((0,), dtype=np.float32),
+    )
+    empty_res = LoFTRMatcher(device="cpu", model=empty_model).match(query, tile)
+    assert empty_res.num_matches == 0
+    assert empty_res.query_pts.shape == (0, 2)
+    assert empty_res.tile_pts.shape == (0, 2)
+    assert empty_res.query_pts.dtype == np.float64
+    assert empty_res.tile_pts.dtype == np.float64
+    assert empty_res.scores is not None
+    assert empty_res.scores.shape == (0,)
+    assert empty_res.scores.dtype == np.float64
+
+    # Omitted confidence yields scores=None.
+    no_conf_model = _FakeLoFTR(
+        np.empty((0, 2), dtype=np.float32),
+        np.empty((0, 2), dtype=np.float32),
+        None,
+    )
+    no_conf_res = LoFTRMatcher(device="cpu", model=no_conf_model).match(query, tile)
+    assert no_conf_res.num_matches == 0
+    assert no_conf_res.scores is None
+
+    # All matches belonging to non-zero batch index -> empty result.
+    wrong_batch = _FakeLoFTR(q_pts[:2], t_pts[:2], conf[:2], batch_indexes=np.array([1, 1]))
+    wrong_batch_res = LoFTRMatcher(device="cpu", model=wrong_batch).match(query, tile)
+    assert wrong_batch_res.num_matches == 0
+    assert wrong_batch_res.query_pts.shape == (0, 2)
+    assert wrong_batch_res.scores is not None
+    assert wrong_batch_res.scores.shape == (0,)
+
+    # Validation checks.
+    with pytest.raises(ValueError, match="pretrained"):
+        LoFTRMatcher(pretrained="invalid")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="HxWx3"):
+        LoFTRMatcher(device="cpu", model=empty_model).match(
+            np.zeros((32, 32), dtype=np.uint8), tile
+        )
+
+
+def test_loftr_plugs_directly_into_rerank_candidates() -> None:
+    world = make_world(256, seed=9)
+    tiles = make_tiles(256, 256, 128, (0.5, 0.0, 0.0, 0.0, -0.5, 0.0))
+    cand_tiles = [
+        CandidateTile(
+            tile=tiles[0],
+            image=world[
+                tiles[0].row : tiles[0].row + tiles[0].size,
+                tiles[0].col : tiles[0].col + tiles[0].size,
+            ],
+            retrieval_score=0.7,
+        ),
+        CandidateTile(
+            tile=tiles[1],
+            image=world[
+                tiles[1].row : tiles[1].row + tiles[1].size,
+                tiles[1].col : tiles[1].col + tiles[1].size,
+            ],
+            retrieval_score=0.9,
+        ),
+    ]
+    query = render_frame(world, 0.5, east=32.0, north=-32.0, heading_deg=10.0, footprint_m=64.0)
+
+    q0, t0 = _make_similarity_correspondences(n_inliers=20, n_outliers=5, seed=51)
+    q1, t1 = _make_similarity_correspondences(n_inliers=7, n_outliers=10, seed=52)
+    responses = [
+        (q0, t0, np.full(len(q0), 0.9, dtype=np.float32)),
+        (q1, t1, np.full(len(q1), 0.8, dtype=np.float32)),
+    ]
+    call_idx = 0
+
+    class _SeqLoFTR:
+        def __call__(self, data: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+            nonlocal call_idx
+            kp0, kp1, cf = responses[call_idx]
+            call_idx += 1
+            return {
+                "keypoints0": torch.from_numpy(kp0.astype(np.float32)),
+                "keypoints1": torch.from_numpy(kp1.astype(np.float32)),
+                "confidence": torch.from_numpy(cf),
+            }
+
+    matcher: LocalMatcher = LoFTRMatcher(device="cpu", model=_SeqLoFTR())
+    summary = rerank_candidates(query, cand_tiles, matcher, min_inliers=4, seed=0)
+
+    assert call_idx == 2
+    assert [r.original_index for r in summary.ranked] == [0, 1]
+    assert [r.inlier_count for r in summary.ranked] == [20, 7]
+    assert summary.top2_inlier_margin == 13
+    stage4 = summary.to_stage4_candidates(top_k=1)
+    assert stage4[0].tile == tiles[0]
+    assert stage4[0].rerank_inliers == 20
