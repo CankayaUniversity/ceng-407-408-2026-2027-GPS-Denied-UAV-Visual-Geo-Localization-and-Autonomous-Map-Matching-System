@@ -9,8 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from uav_geoloc.gcs_ui.engine import GCSSceneEngine
+from uav_geoloc.gcs_ui.jobs import (
+    SweepJobManager,
+    compare_runs,
+    export_experiment_config,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+_DEFAULT_JOB_MANAGER = SweepJobManager()
 
 
 def load_index_html() -> bytes:
@@ -22,6 +28,14 @@ def _json_response(payload: Any, status: int = HTTPStatus.OK) -> tuple[int, str,
     return int(status), "application/json; charset=utf-8", json.dumps(payload).encode("utf-8")
 
 
+def _parse_json_object(body: bytes) -> dict[str, Any]:
+    raw = body if body else b"{}"
+    parsed = json.loads(raw.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("JSON body must be an object")
+    return parsed
+
+
 def dispatch_request(
     engine: GCSSceneEngine,
     method: str,
@@ -29,10 +43,12 @@ def dispatch_request(
     body: bytes = b"",
     *,
     index_html: bytes | None = None,
+    job_manager: SweepJobManager | None = None,
 ) -> tuple[int, str, bytes]:
     """Route a GCS HTTP request to ``(status_code, content_type, body_bytes)``."""
     path = raw_path.split("?", 1)[0]
     verb = method.upper()
+    manager = job_manager if job_manager is not None else _DEFAULT_JOB_MANAGER
 
     if verb == "GET":
         if path in ("/", "/index.html"):
@@ -47,21 +63,73 @@ def dispatch_request(
             )
         if path == "/api/artifacts":
             return _json_response({"artifacts": engine.list_artifacts()})
+        if path.startswith("/api/jobs/"):
+            job_id = path[len("/api/jobs/") :].strip("/")
+            job = manager.get_job(job_id) if job_id else None
+            if job is None:
+                return _json_response(
+                    {"error": f"Job not found: {job_id}"}, status=HTTPStatus.NOT_FOUND
+                )
+            return _json_response(job)
         return _json_response({"error": f"Not found: {path}"}, status=HTTPStatus.NOT_FOUND)
 
     if verb == "POST":
-        if path != "/api/localize":
+        if path not in ("/api/localize", "/api/sweep", "/api/compare", "/api/export-config"):
             return _json_response({"error": f"Not found: {path}"}, status=HTTPStatus.NOT_FOUND)
 
-        raw = body if body else b"{}"
         try:
-            parsed = json.loads(raw.decode("utf-8"))
-            if not isinstance(parsed, dict):
-                raise ValueError("JSON body must be an object")
+            parsed = _parse_json_object(body)
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             return _json_response(
                 {"error": f"Invalid JSON payload: {exc}"}, status=HTTPStatus.BAD_REQUEST
             )
+
+        if path == "/api/sweep":
+            try:
+                queued = manager.submit_sweep(
+                    engine,
+                    num_frames=int(parsed.get("num_frames", 12)),
+                    conditions=parsed.get("conditions"),
+                    descriptors=parsed.get("descriptors"),
+                    seed=int(parsed.get("seed", 0)),
+                    top_k=int(parsed.get("top_k", 10)),
+                    confidence_threshold=float(parsed.get("confidence_threshold", 0.0)),
+                )
+            except (ValueError, KeyError, TypeError) as exc:
+                return _json_response({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return _json_response(queued, status=HTTPStatus.ACCEPTED)
+
+        if path == "/api/compare":
+            try:
+                comparison = compare_runs(
+                    run_a=parsed.get("run_a"),
+                    run_b=parsed.get("run_b"),
+                    metric=str(parsed.get("metric", "r_at_1")),
+                    artifacts_dir=engine.artifacts_dir,
+                    success_a=parsed.get("success_a"),
+                    success_b=parsed.get("success_b"),
+                    errors_a=parsed.get("errors_a"),
+                    errors_b=parsed.get("errors_b"),
+                    success_threshold_m=(
+                        float(parsed["success_threshold_m"])
+                        if parsed.get("success_threshold_m") is not None
+                        else None
+                    ),
+                    alpha=float(parsed.get("alpha", 0.05)),
+                    tost_margin=float(parsed.get("tost_margin", 0.05)),
+                )
+            except FileNotFoundError as exc:
+                return _json_response({"error": str(exc)}, status=HTTPStatus.NOT_FOUND)
+            except (ValueError, KeyError, TypeError) as exc:
+                return _json_response({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return _json_response(comparison)
+
+        if path == "/api/export-config":
+            try:
+                exported = export_experiment_config(parsed)
+            except (ValueError, KeyError, TypeError) as exc:
+                return _json_response({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return _json_response(exported)
 
         def _opt_float(key: str) -> float | None:
             val = parsed.get(key)
@@ -100,8 +168,11 @@ class GCSHTTPServer(ThreadingHTTPServer):
         self,
         server_address: tuple[str, int],
         engine: GCSSceneEngine,
+        *,
+        job_manager: SweepJobManager | None = None,
     ) -> None:
         self.engine = engine
+        self.job_manager = job_manager if job_manager is not None else SweepJobManager()
         self.index_html = load_index_html()
         super().__init__(server_address, _GCSRequestHandler)
 
@@ -122,7 +193,11 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         status, ctype, body = dispatch_request(
-            self.server.engine, "GET", self.path, index_html=self.server.index_html
+            self.server.engine,
+            "GET",
+            self.path,
+            index_html=self.server.index_html,
+            job_manager=self.server.job_manager,
         )
         self._write(status, ctype, body)
 
@@ -130,7 +205,12 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length > 0 else b"{}"
         status, ctype, body = dispatch_request(
-            self.server.engine, "POST", self.path, body=raw, index_html=self.server.index_html
+            self.server.engine,
+            "POST",
+            self.path,
+            body=raw,
+            index_html=self.server.index_html,
+            job_manager=self.server.job_manager,
         )
         self._write(status, ctype, body)
 
@@ -140,6 +220,7 @@ def create_gcs_server(
     *,
     host: str = "127.0.0.1",
     port: int = 8000,
+    job_manager: SweepJobManager | None = None,
 ) -> GCSHTTPServer:
     """Create a bound ``GCSHTTPServer`` ready to ``serve_forever()``."""
-    return GCSHTTPServer((host, port), engine)
+    return GCSHTTPServer((host, port), engine, job_manager=job_manager)
