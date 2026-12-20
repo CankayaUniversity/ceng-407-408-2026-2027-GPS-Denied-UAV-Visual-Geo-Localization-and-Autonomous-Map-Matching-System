@@ -83,7 +83,12 @@ from uav_geoloc.matching import (
 )
 from uav_geoloc.perturbations import (
     MAX_TILT_DEG,
+    apply_gaussian_blur,
+    apply_motion_blur,
     apply_tilt_perturbation,
+    gaussian_kernel_1d,
+    motion_blur_kernel,
+    motion_blur_length_px,
     tilt_homography,
 )
 from uav_geoloc.pose import (
@@ -160,6 +165,8 @@ __all__ = [
     "WilsonInterval",
     "__version__",
     "apply_awgn",
+    "apply_gaussian_blur",
+    "apply_motion_blur",
     "apply_tilt_perturbation",
     "awgn_noise_sigma",
     "calibrate_error_radius",
@@ -179,6 +186,7 @@ __all__ = [
     "fit_mixed_effects_logistic",
     "fit_similarity_ransac",
     "flight_bootstrap_ci",
+    "gaussian_kernel_1d",
     "gem_pool",
     "generate_outage_windows",
     "holm_bonferroni",
@@ -186,6 +194,8 @@ __all__ = [
     "load_rf_sim_config",
     "mcnemar_test",
     "measure_snr_db",
+    "motion_blur_kernel",
+    "motion_blur_length_px",
     "predict_error_radius",
     "preprocess_query",
     "relative_altitude_error_pct",
