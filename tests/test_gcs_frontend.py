@@ -251,7 +251,6 @@ def test_index_html_preserves_static_export_compatibility(tmp_path: Path) -> Non
     html, _ = _parse_index()
     for token in (
         "UAV Visual Geo-Localization",
-        "Visualization Only",
         "./demo_data.json",
         "/api/state",
         "Static Snapshot",
@@ -296,7 +295,8 @@ def test_index_html_declares_required_tabs_and_header_elements() -> None:
         "ctrl-source",
         "ctrl-source-split",
         "ctrl-source-stub",
-        "source-hint",
+        "badge-latency",
+        "status-latency",
         "btn-load-scene",
         "tab-inspector",
         "tab-sweep",
@@ -319,7 +319,6 @@ def test_index_html_declares_inspector_controls_and_perturbation_strip() -> None
         "map-stage",
         "map-img",
         "map-svg",
-        "status-banner",
         "btn-random",
         "btn-rerun",
         "btn-reset",
@@ -348,11 +347,9 @@ def test_index_html_declares_inspector_controls_and_perturbation_strip() -> None
         "ctrl-max-speed",
         "effective-radius-preview",
         "perturbation-strip",
-        "strip-raw",
-        "strip-tilt-blur",
-        "strip-noise",
-        "strip-aligned",
-        "strip-top1",
+        "strip-original",
+        "strip-manipulated",
+        "manipulated-tag",
         "img-query",
         "img-aligned",
         "tiles-grid",
@@ -400,9 +397,9 @@ def test_index_html_declares_inspector_controls_and_perturbation_strip() -> None
     for val in ("superpoint_lightglue", "loftr", "roma"):
         assert val in html, f"Missing stage selector option: {val!r}"
 
-    # Verify 5-step perturbation strip labels
-    for label in ("Raw", "Tilt/Blur", "Noise/AWGN", "North-Aligned", "Top-1 Tile"):
-        assert label in html, f"Missing perturbation strip label: {label!r}"
+    # Verify 2-card Original vs Manipulated query comparison labels
+    for label in ("Original", "Manipulated"):
+        assert label in html, f"Missing query comparison label: {label!r}"
 
 
 def test_index_html_declares_sweep_comparison_and_export_panels() -> None:

@@ -80,7 +80,6 @@
       white-space: nowrap;
     }
     .badge strong { color: var(--text); }
-    .badge.scope { border-color: #334155; color: var(--cyan); }
     .badge.mode-static { border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
     .badge.backend-colab { border-color: rgba(167, 139, 250, 0.6); color: #ddd6fe; }
     .badge.backend-cuda { border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
@@ -120,11 +119,10 @@
     }
     .source-hint {
       font-size: 11px;
-      color: #fcd34d;
+      color: #fda4af;
       margin-left: auto;
       max-width: 440px;
     }
-    .source-hint.ready { color: #6ee7b7; }
 
     .tab-bar {
       display: flex;
@@ -241,11 +239,11 @@
 
     .strip-grid {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 8px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
     }
-    @media (max-width: 720px) {
-      .strip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 560px) {
+      .strip-grid { grid-template-columns: 1fr; }
     }
     .strip-card {
       background: var(--card);
@@ -288,20 +286,10 @@
       background: var(--card);
       border: 1px solid var(--border);
     }
-    .status-banner.ok {
-      background: rgba(16, 185, 129, 0.14);
-      border-color: rgba(16, 185, 129, 0.5);
-      color: #6ee7b7;
-    }
     .status-banner.rejected {
       background: rgba(244, 63, 94, 0.14);
       border-color: rgba(244, 63, 94, 0.55);
       color: #fda4af;
-    }
-    .status-banner.busy {
-      background: rgba(56, 189, 248, 0.12);
-      border-color: rgba(56, 189, 248, 0.45);
-      color: #7dd3fc;
     }
 
     .control-group {
@@ -720,7 +708,7 @@
         <span class="badge">Model: <strong id="badge-model">&mdash;</strong></span>
         <span class="badge" id="badge-backend">Backend: <strong>Detecting...</strong></span>
         <span class="badge" id="badge-mode">Mode: <strong>detecting...</strong></span>
-        <span class="badge scope">Visualization Only &middot; No Flight Control</span>
+        <span class="badge" id="badge-latency">Latency: <strong id="status-latency">&mdash;</strong></span>
       </div>
     </div>
 
@@ -767,7 +755,7 @@
         <span>Stub extractor</span>
       </label>
       <button id="btn-load-scene" class="btn-primary btn-compact" type="button">Load Scene</button>
-      <span id="source-hint" class="source-hint ready">Synthetic map ready offline (no external files required).</span>
+      <span id="source-error" class="source-hint hidden"></span>
     </div>
   </header>
 
@@ -801,29 +789,17 @@
           </div>
 
           <div class="panel-title" style="margin-top:4px;">
-            <span>5-Step Perturbation Strip</span>
-            <span id="strip-meta">Raw &rarr; Tilt/Blur &rarr; Noise/AWGN &rarr; North-Aligned &amp; Scaled &rarr; Top-1 Tile</span>
+            <span>Query Frame Comparison</span>
+            <span id="strip-meta">Original vs Manipulated (Pipeline Input)</span>
           </div>
           <div class="strip-grid" id="perturbation-strip">
-            <div class="strip-card" id="strip-raw">
-              <div class="strip-step"><strong>1. Raw</strong><span>UAV</span></div>
-              <img id="img-query" alt="Step 1: Raw UAV frame" />
+            <div class="strip-card" id="strip-original">
+              <div class="strip-step"><strong>Original UAV Frame</strong><span>Raw Nadir</span></div>
+              <img id="img-query" alt="Original raw UAV frame" />
             </div>
-            <div class="strip-card" id="strip-tilt-blur">
-              <div class="strip-step"><strong>2. Tilt/Blur</strong><span>Optics</span></div>
-              <img id="img-strip-tilt-blur" alt="Step 2: Tilt and blur perturbed frame" />
-            </div>
-            <div class="strip-card" id="strip-noise">
-              <div class="strip-step"><strong>3. Noise/AWGN</strong><span>RF Link</span></div>
-              <img id="img-strip-noise" alt="Step 3: Noise and AWGN degraded frame" />
-            </div>
-            <div class="strip-card" id="strip-aligned">
-              <div class="strip-step"><strong>4. North-Aligned</strong><span>Scaled</span></div>
-              <img id="img-aligned" alt="Step 4: North-aligned and scaled query frame" />
-            </div>
-            <div class="strip-card highlight" id="strip-top1">
-              <div class="strip-step"><strong>5. Top-1 Tile</strong><span>Match</span></div>
-              <img id="img-strip-top1" alt="Step 5: Top-1 retrieved reference tile" />
+            <div class="strip-card highlight" id="strip-manipulated">
+              <div class="strip-step"><strong>Manipulated Query</strong><span id="manipulated-tag">North-Aligned</span></div>
+              <img id="img-aligned" alt="Manipulated query frame entering pipeline" />
             </div>
           </div>
 
@@ -837,10 +813,7 @@
         </div>
 
         <div class="panel">
-          <div id="status-banner" class="status-banner">
-            <span id="status-text">READY &mdash; SELECT OR GENERATE A UAV FRAME</span>
-            <span id="status-latency">&mdash;</span>
-          </div>
+          <div id="localize-error" class="status-banner rejected hidden"></div>
 
           <div class="btn-row">
             <button id="btn-random" class="btn-primary" type="button">Random UAV Frame</button>
@@ -1635,57 +1608,49 @@
       }
     }
 
+    const MANIPULATION_LABELS = {
+      heading: "Heading",
+      tilt: "Tilt",
+      alt: "Altitude",
+      defocus: "Defocus",
+      motion: "Motion Blur",
+      bright: "Brightness",
+      noise: "Noise/AWGN",
+      comms: "RF Outage",
+    };
+
     function renderPerturbationStrip(res) {
-      const top1Url = res.top_k_tiles && res.top_k_tiles[0] ? res.top_k_tiles[0].image_data_url : "";
       const strip = Array.isArray(res.perturbation_strip) ? res.perturbation_strip : [];
-      const fallbackUrls = [
-        res.query || "",
-        res.query || "",
-        res.query || "",
-        res.north_aligned || "",
-        top1Url,
-      ];
-      const imgIds = [
-        "img-query",
-        "img-strip-tilt-blur",
-        "img-strip-noise",
-        "img-aligned",
-        "img-strip-top1",
-      ];
-      for (let i = 0; i < 5; i++) {
-        const el = $(imgIds[i]);
-        const entry = strip[i];
-        const src = entry && entry.image_data_url ? entry.image_data_url : fallbackUrls[i];
-        if (src) {
-          el.setAttribute("src", src);
-        } else {
-          el.removeAttribute("src");
-        }
+      const originalSrc = (strip[0] && strip[0].image_data_url) || res.query || "";
+      const manipulatedSrc = (strip[3] && strip[3].image_data_url) || res.north_aligned || "";
+      const origEl = $("img-query");
+      const manipEl = $("img-aligned");
+      if (originalSrc) {
+        origEl.setAttribute("src", originalSrc);
+      } else {
+        origEl.removeAttribute("src");
       }
-      $("strip-meta").textContent = strip.length === 5
-        ? "Live 5-stage pipeline strip"
-        : "Preview strip (upgrade server for intermediate Tilt/Blur & Noise frames)";
+      if (manipulatedSrc) {
+        manipEl.setAttribute("src", manipulatedSrc);
+      } else {
+        manipEl.removeAttribute("src");
+      }
+
+      const activeLabels = MANIPULATION_KEYS
+        .filter((key) => isManipEnabled(key))
+        .map((key) => MANIPULATION_LABELS[key] || key);
+      const hasActive = activeLabels.length > 0;
+      $("strip-manipulated").classList.toggle("highlight", hasActive);
+      $("manipulated-tag").textContent = hasActive
+        ? `${activeLabels.join(", ")} · North-Aligned`
+        : "No manipulations · North-Aligned";
+      $("strip-meta").textContent = hasActive
+        ? `Original vs Manipulated (${activeLabels.length} active)`
+        : "Original vs Manipulated (Pipeline Input)";
     }
 
     function renderResult(res) {
-      const banner = $("status-banner");
-      banner.classList.remove("ok", "rejected", "busy");
-      if (res.packet_dropped) {
-        banner.classList.add("rejected");
-        $("status-text").textContent = "PACKET DROPPED (RF OUTAGE)";
-      } else if (res.status === "ok") {
-        banner.classList.add("ok");
-        const backendTag = state.backend && state.backend.mode === "remote_colab"
-          ? "COLAB REMOTE"
-          : "LIVE PYTORCH";
-        $("status-text").textContent =
-          state.mode === "live"
-            ? `POSITION FIXED (${backendTag})`
-            : "POSITION FIXED (PRECOMPUTED PYTORCH)";
-      } else {
-        banner.classList.add("rejected");
-        $("status-text").textContent = "NO RELIABLE POSITION FOUND";
-      }
+      $("localize-error").classList.add("hidden");
       $("status-latency").textContent = `${Number(res.elapsed_ms || 0).toFixed(1)} ms`;
 
       $("kpi-err").textContent = res.horizontal_error_m !== null && res.horizontal_error_m !== undefined
@@ -1860,10 +1825,8 @@
       state.busy = true;
       $("btn-random").disabled = true;
       $("btn-rerun").disabled = true;
-      const banner = $("status-banner");
-      banner.classList.remove("ok", "rejected");
-      banner.classList.add("busy");
-      $("status-text").textContent = "RUNNING LOCALIZATION INFERENCE...";
+      $("localize-error").classList.add("hidden");
+      $("status-latency").textContent = "...";
 
       try {
         const body = collectInspectorParams(point, heading);
@@ -1876,9 +1839,9 @@
         if (!resp.ok) throw new Error(data.error || "Localization request failed");
         renderResult(data);
       } catch (err) {
-        banner.classList.remove("busy");
-        banner.classList.add("rejected");
-        $("status-text").textContent = `ERROR: ${err.message}`;
+        $("localize-error").textContent = `ERROR: ${err.message}`;
+        $("localize-error").classList.remove("hidden");
+        $("status-latency").textContent = "—";
       } finally {
         state.busy = false;
         $("btn-random").disabled = false;
@@ -1924,15 +1887,13 @@
     function updateSourceHint() {
       const id = $("ctrl-source").value;
       const src = state.sources.find((s) => s.id === id);
-      const hintEl = $("source-hint");
       const splitSel = $("ctrl-source-split");
 
       $("source-params-synthetic").classList.toggle("hidden", id !== "synthetic");
       $("source-params-geotiff").classList.toggle("hidden", id !== "custom_geotiff");
+      $("source-error").classList.add("hidden");
 
       if (!src) {
-        hintEl.className = "source-hint ready";
-        hintEl.textContent = "Synthetic map ready offline (no external files required).";
         return;
       }
 
@@ -1946,14 +1907,6 @@
           splitSel.appendChild(opt);
         }
         if (src.splits.includes(cur)) splitSel.value = cur;
-      }
-
-      if (src.status === "ready") {
-        hintEl.className = "source-hint ready";
-        hintEl.textContent = src.hint || `${src.label} ready to load.`;
-      } else {
-        hintEl.className = "source-hint";
-        hintEl.textContent = src.hint || `${src.label} missing files — follow dataset setup instructions.`;
       }
     }
 
@@ -1997,10 +1950,10 @@
       }
 
       const btn = $("btn-load-scene");
-      const hintEl = $("source-hint");
+      const errEl = $("source-error");
       btn.disabled = true;
-      hintEl.className = "source-hint";
-      hintEl.textContent = `Loading ${source} (${split})...`;
+      btn.textContent = "Loading...";
+      errEl.classList.add("hidden");
 
       try {
         const resp = await fetch("/api/scene/load", {
@@ -2017,14 +1970,13 @@
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
         if (data.backend) applyBackendBadge(data.backend);
         if (data.map) applyMapHeader(data.map, data.artifacts || state.artifacts);
-        hintEl.className = "source-hint ready";
-        hintEl.textContent = `Loaded ${source} (${split}).`;
         await runLocalization(null, null);
       } catch (err) {
-        hintEl.className = "source-hint";
-        hintEl.textContent = `Load failed: ${err.message}`;
+        errEl.textContent = `Load failed: ${err.message}`;
+        errEl.classList.remove("hidden");
       } finally {
         btn.disabled = false;
+        btn.textContent = "Load Scene";
       }
     }
 
@@ -2540,8 +2492,6 @@
       badge.classList.add("mode-static");
       badge.innerHTML = "Mode: <strong>Static Snapshot (Vercel)</strong>";
       $("badge-backend").innerHTML = "Backend: <strong>Static Demo</strong>";
-      $("source-hint").className = "source-hint";
-      $("source-hint").textContent = "Static snapshot mode — launch scripts/launch_gcs_ui.py for live controls, sweeps, and Colab remote mode.";
       $("map-hint").textContent = "Click any sample pin on the map (or Next Sample UAV Frame) to inspect precomputed DINOv2 results";
       $("btn-random").textContent = "Next Sample UAV Frame";
       $("btn-rerun").textContent = "Re-render Sample";
