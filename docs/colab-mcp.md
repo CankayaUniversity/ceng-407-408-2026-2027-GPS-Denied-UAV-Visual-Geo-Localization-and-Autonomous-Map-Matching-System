@@ -126,9 +126,10 @@ organize your private experiment folder as:
 ```text
 /content/drive/MyDrive/uav-geoloc/
 ├── .env                  # Private runtime paths (never commit)
-├── data/                 # Datasets (e.g. swissimage/dev/orthophoto.tif)
+├── data/                 # Datasets (swissimage/dev/orthophoto.tif, UAV-VisLoc shortcut)
 ├── artifacts/            # Experiment outputs (<run>/results.json)
 └── cache/
+    ├── features/         # Cached reference-map .npz descriptors (UAV_GEOLOC_CACHE_DIR)
     └── torch/            # Persisted DINOv2 / PyTorch Hub weights (TORCH_HOME)
 ```
 
@@ -137,8 +138,16 @@ Create `/content/drive/MyDrive/uav-geoloc/.env` from `.env.example`:
 ```dotenv
 UAV_GEOLOC_DATA_DIR=/content/drive/MyDrive/uav-geoloc/data
 UAV_GEOLOC_ARTIFACTS_DIR=/content/drive/MyDrive/uav-geoloc/artifacts
+UAV_GEOLOC_CACHE_DIR=/content/drive/MyDrive/uav-geoloc/cache/features
 TORCH_HOME=/content/drive/MyDrive/uav-geoloc/cache/torch
 ```
+
+> **Tip (GPU speed & reuse):** Set `retrieval.precision: bf16` (or `fp16`) in your
+> experiment YAML for faster CUDA inference on Colab L4/T4 GPUs (automatically falls
+> back to `fp32` on CPU). When `UAV_GEOLOC_CACHE_DIR` or `--feature-cache-dir` is
+> set, `scripts/run_experiment.py` computes reference-map tile features once per
+> dataset/split/model and reuses the cached `.npz` across subsequent runs. Held-out
+> `test` splits are blocked by default unless `--allow-test-split` is passed explicitly.
 
 ---
 
