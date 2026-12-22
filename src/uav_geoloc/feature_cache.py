@@ -13,6 +13,7 @@ from typing import Any, cast
 import numpy as np
 
 _DESC_PREFIX = "desc__"
+_OPTIONAL_KEY_FIELDS = ("map_size", "resolution_m", "seed", "vlad_model_path")
 
 
 def _sanitize_slug(text: str) -> str:
@@ -47,11 +48,25 @@ class FeatureCacheKey:
     precision: str = "fp32"
     vlad_clusters: int | None = None
     vlad_dim: int | None = None
+    # Inputs that change the tiles' pixels or descriptors without changing anything above:
+    # the synthetic world (size, resolution, seed), a VLAD vocabulary fitted with ``seed``,
+    # or a pre-fitted VLAD model file. Leave ``None`` when they do not apply.
+    map_size: int | None = None
+    resolution_m: float | None = None
+    seed: int | None = None
+    vlad_model_path: str | None = None
 
     def canonical_payload(self) -> dict[str, Any]:
-        """Return a deterministic JSON-serializable representation of the cache key."""
+        """Return a deterministic JSON-serializable representation of the cache key.
+
+        Optional fields left at ``None`` are omitted, so keys that do not use them keep
+        the same digest as before those fields existed.
+        """
         payload = asdict(self)
         payload["descriptors"] = sorted(set(self.descriptors))
+        for name in _OPTIONAL_KEY_FIELDS:
+            if payload[name] is None:
+                del payload[name]
         return payload
 
     def digest(self) -> str:
