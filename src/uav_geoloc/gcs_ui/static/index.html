@@ -691,6 +691,32 @@
       border: 1px solid rgba(16, 185, 129, 0.45);
       color: #6ee7b7;
     }
+    .h2h-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    .h2h-maps {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .h2h-maps.combined { grid-template-columns: minmax(0, 1fr); }
+    .h2h-map-title { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+    #h2h-worker-token {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+    }
+    .h2h-a { color: var(--cyan); }
+    .h2h-b { color: #e879f9; }
+    @media (max-width: 1080px) {
+      .h2h-grid, .h2h-maps { grid-template-columns: 1fr; }
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -797,6 +823,9 @@
     </button>
     <button id="tab-sweep" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-sweep">
       Batch Sweep &amp; Colab Runs
+    </button>
+    <button id="tab-head2head" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-head2head">
+      Head-to-Head Comparison
     </button>
   </nav>
 
@@ -1311,6 +1340,279 @@
         </div>
       </div>
     </section>
+    <section id="panel-head2head" class="tab-panel" role="tabpanel" aria-labelledby="tab-head2head">
+      <div class="h2h-grid">
+        <div class="panel">
+          <div class="panel-title">
+            <span>Methods</span>
+            <button id="btn-h2h-refresh" class="btn-secondary btn-compact" type="button">Refresh</button>
+          </div>
+          <div class="group-grid">
+            <div class="field">
+              <label class="h2h-a" for="h2h-method-a">Method A</label>
+              <select id="h2h-method-a" name="h2h_method_a"><option value="ours_cascaded">Ours (cascaded)</option></select>
+              <div><span id="h2h-status-a" class="pill-warn">&mdash;</span></div>
+              <p class="hint" id="h2h-cite-a"></p>
+            </div>
+            <div class="field">
+              <label class="h2h-b" for="h2h-method-b">Method B (Competitor)</label>
+              <select id="h2h-method-b" name="h2h_method_b"></select>
+              <div><span id="h2h-status-b" class="pill-warn">&mdash;</span></div>
+              <p class="hint" id="h2h-cite-b"></p>
+            </div>
+          </div>
+          <div class="control-group">
+            <div class="group-header"><span>Options of Our Pipeline</span></div>
+            <div class="group-grid">
+              <div class="field">
+                <label for="h2h-desc">Descriptor</label>
+                <select id="h2h-desc" name="h2h_descriptor"></select>
+              </div>
+              <div class="field">
+                <label for="h2h-local">Re-ranking Matcher</label>
+                <select id="h2h-local" name="h2h_local_matcher">
+                  <option value="">Default for this scene</option>
+                  <option value="superpoint_lightglue">superpoint_lightglue</option>
+                  <option value="loftr">loftr</option>
+                  <option value="stub">stub (stand-in)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="h2h-dense">Dense Pose Matcher</label>
+                <select id="h2h-dense" name="h2h_dense_matcher">
+                  <option value="">Default for this scene</option>
+                  <option value="roma">roma</option>
+                  <option value="stub">stub (stand-in)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="h2h-calibration">Calibration File (in artifacts folder)</label>
+                <input id="h2h-calibration" name="h2h_calibration" type="text" placeholder="none: no error radius" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>Colab Worker</span>
+            <span id="h2h-worker-status">Not connected</span>
+          </div>
+          <div class="group-grid">
+            <div class="field">
+              <label for="h2h-worker-url">Worker URL</label>
+              <input id="h2h-worker-url" name="h2h_worker_url" type="text" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="h2h-worker-token">Access Token</label>
+              <input id="h2h-worker-token" name="h2h_worker_token" type="password" autocomplete="off" />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-h2h-connect" class="btn-primary" type="button">Connect</button>
+            <button id="btn-h2h-disconnect" class="btn-secondary btn-compact" type="button" disabled>Disconnect</button>
+          </div>
+          <p class="hint">Start a worker on Colab with scripts/colab_serve.py --serve worker. Without a worker, export the comparison as batch runs and load the finished comparison.json here.</p>
+          <div class="btn-row">
+            <button id="btn-h2h-export" class="btn-secondary" type="button">Export Colab Command</button>
+            <button id="btn-h2h-load" class="btn-secondary" type="button">Load comparison.json</button>
+            <input id="h2h-file" class="hidden" type="file" accept=".json,application/json" aria-label="Saved comparison file" />
+          </div>
+          <div id="h2h-worker-error" class="status-banner rejected hidden" role="alert"></div>
+          <div id="h2h-export" class="hidden">
+            <p class="hint" id="h2h-export-notes"></p>
+            <div class="export-block">
+              <div class="export-header"><span>Commands</span><button id="btn-copy-h2h-export-cmd" class="btn-secondary btn-compact" type="button">Copy</button></div>
+              <pre class="code-out" id="h2h-export-cmd"># Click Export Colab Command</pre>
+            </div>
+            <div class="export-block">
+              <div class="export-header"><span>Config of Method A</span><button id="btn-copy-h2h-export-yaml-a" class="btn-secondary btn-compact" type="button">Copy</button></div>
+              <pre class="code-out" id="h2h-export-yaml-a"># Click Export Colab Command</pre>
+            </div>
+            <div class="export-block">
+              <div class="export-header"><span>Config of Method B</span><button id="btn-copy-h2h-export-yaml-b" class="btn-secondary btn-compact" type="button">Copy</button></div>
+              <pre class="code-out" id="h2h-export-yaml-b"># Click Export Colab Command</pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel span-2">
+          <div class="panel-title">
+            <span>Shared Query</span>
+            <span id="h2h-query-meta">Both methods get exactly the same frame</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-h2h-random" class="btn-primary" type="button">Random UAV Frame</button>
+            <button id="btn-h2h-rerun" class="btn-secondary" type="button">Re-run Both</button>
+            <button id="btn-h2h-reset" class="btn-secondary btn-compact" type="button">Reset Manipulations</button>
+          </div>
+          <div id="h2h-error" class="status-banner rejected hidden" role="alert"></div>
+          <div id="h2h-stub-note" class="status-banner rejected hidden"></div>
+          <div class="h2h-grid">
+            <div class="group-grid" id="h2h-manipulations">
+              <div class="field">
+                <label for="h2h-heading-err">Heading Error (&deg;)</label>
+                <input id="h2h-heading-err" name="h2h_heading_error_deg" type="number" min="-180" max="180" step="any" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-alt-err">Altitude Error (m)</label>
+                <input id="h2h-alt-err" name="h2h_altitude_error_m" type="number" min="-200" max="200" step="any" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-pitch">Pitch (&deg;)</label>
+                <input id="h2h-pitch" name="h2h_pitch_deg" type="number" min="-45" max="45" step="any" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-roll">Roll (&deg;)</label>
+                <input id="h2h-roll" name="h2h_roll_deg" type="number" min="-45" max="45" step="any" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-defocus">Defocus Blur (&sigma;)</label>
+                <input id="h2h-defocus" name="h2h_defocus_blur_sigma" type="number" min="0" max="10" step="any" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-motion">Motion Blur (px)</label>
+                <input id="h2h-motion" name="h2h_motion_blur_px" type="number" min="0" max="50" step="any" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-bright">Brightness (&times;)</label>
+                <input id="h2h-bright" name="h2h_brightness_gain" type="number" min="0.1" max="3" step="any" value="1" />
+              </div>
+              <div class="field">
+                <label for="h2h-noise">Sensor Noise (&sigma;)</label>
+                <input id="h2h-noise" name="h2h_noise_sigma" type="number" min="0" max="100" step="any" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-snr">Link SNR (dB)</label>
+                <input id="h2h-snr" name="h2h_snr_db" type="number" min="-20" max="60" step="any" placeholder="off" />
+              </div>
+              <div class="field">
+                <label for="h2h-loss">Packet Loss (0&ndash;1)</label>
+                <input id="h2h-loss" name="h2h_packet_loss_prob" type="number" min="0" max="1" step="any" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-radius">Search Radius R (m, empty = full map)</label>
+                <input id="h2h-radius" name="h2h_search_radius_m" type="number" min="1" max="100000" step="any" placeholder="full map" />
+              </div>
+              <div class="field">
+                <label for="h2h-frames">Frames Since Fix</label>
+                <input id="h2h-frames" name="h2h_frames_since_fix" type="number" min="0" max="1000" step="1" value="0" />
+              </div>
+              <div class="field">
+                <label for="h2h-tx">Transmission Interval (s)</label>
+                <input id="h2h-tx" name="h2h_transmission_interval_s" type="number" min="0.1" max="60" step="any" value="1" />
+              </div>
+              <div class="field">
+                <label for="h2h-speed">Max Speed (m/s)</label>
+                <input id="h2h-speed" name="h2h_max_speed_mps" type="number" min="0" max="100" step="any" value="15" />
+              </div>
+              <div class="field">
+                <label for="h2h-seed">Query Seed</label>
+                <input id="h2h-seed" name="h2h_seed" type="number" min="0" max="999999" step="1" value="0" />
+              </div>
+            </div>
+            <div class="strip-grid">
+              <div class="strip-card">
+                <div class="strip-step"><strong>Original UAV Frame</strong><span>Before manipulation</span></div>
+                <img id="h2h-img-original" alt="Original UAV frame" />
+              </div>
+              <div class="strip-card highlight">
+                <div class="strip-step"><strong>Manipulated Query</strong><span>Input of both methods</span></div>
+                <img id="h2h-img-manipulated" alt="Manipulated frame given to both methods" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel span-2">
+          <div class="panel-title">
+            <span>Estimates on the Map</span>
+            <label class="check-inline"><input id="h2h-combined" name="h2h_combined" type="checkbox" />Combined overlay</label>
+          </div>
+          <div class="h2h-maps" id="h2h-maps">
+            <div>
+              <div class="h2h-map-title h2h-a" id="h2h-title-a">Method A</div>
+              <div class="map-stage" id="h2h-stage-a">
+                <img id="h2h-map-a" alt="Reference map with the estimate of method A" />
+                <svg id="h2h-svg-a"></svg>
+              </div>
+            </div>
+            <div id="h2h-side-b">
+              <div class="h2h-map-title h2h-b" id="h2h-title-b">Method B</div>
+              <div class="map-stage" id="h2h-stage-b">
+                <img id="h2h-map-b" alt="Reference map with the estimate of method B" />
+                <svg id="h2h-svg-b"></svg>
+              </div>
+            </div>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><span class="swatch" style="background:#10b981;border-radius:50%"></span>Ground Truth</span>
+            <span class="legend-item"><span class="swatch" style="background:#38bdf8;border-radius:50%"></span>Method A + 90% Error Circle</span>
+            <span class="legend-item"><span class="swatch" style="background:#e879f9;border-radius:50%"></span>Method B + 90% Error Circle</span>
+            <span class="legend-item"><span class="swatch" style="background:transparent;border:2px dashed #f59e0b;border-radius:50%"></span>Search Radius R</span>
+          </div>
+        </div>
+
+        <div class="panel span-2">
+          <div class="panel-title">
+            <span>Delta Scoreboard</span>
+            <span>Positive difference: A is better</span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Metric</th><th id="h2h-score-a" class="h2h-a">Method A</th><th id="h2h-score-b" class="h2h-b">Method B</th><th>B &minus; A</th></tr></thead>
+              <tbody id="h2h-score-tbody"><tr><td colspan="4" class="hint">Click the map or run a random frame.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel span-2">
+          <div class="panel-title">
+            <span>Paired Batch Comparison</span>
+            <span id="h2h-batch-meta">&mdash;</span>
+          </div>
+          <div class="group-grid">
+            <div class="field">
+              <label for="h2h-num-frames">Frames per Condition</label>
+              <input id="h2h-num-frames" name="h2h_num_frames" type="number" min="1" max="500" step="1" value="12" />
+            </div>
+            <div class="field">
+              <label for="h2h-batch-seed">Random Seed</label>
+              <input id="h2h-batch-seed" name="h2h_batch_seed" type="number" min="0" max="999999" step="1" value="0" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Conditions</label>
+            <div class="check-group">
+              <label class="check-inline"><input type="checkbox" name="h2h_conditions" value="ideal" checked />ideal</label>
+              <label class="check-inline"><input type="checkbox" name="h2h_conditions" value="heading_10" checked />heading_10</label>
+              <label class="check-inline"><input type="checkbox" name="h2h_conditions" value="heading_30" />heading_30</label>
+              <label class="check-inline"><input type="checkbox" name="h2h_conditions" value="noise_10" />noise_10</label>
+              <label class="check-inline"><input type="checkbox" name="h2h_conditions" value="low_light" />low_light</label>
+              <label class="check-inline"><input type="checkbox" name="h2h_conditions" value="defocus_1" />defocus_1</label>
+              <label class="check-inline"><input type="checkbox" name="h2h_conditions" value="motion_3px" />motion_3px</label>
+            </div>
+          </div>
+          <div class="btn-row"><button id="btn-h2h-sweep" class="btn-primary" type="button">Run Paired Comparison</button></div>
+          <div class="progress-wrap">
+            <div class="progress-track"><div class="progress-fill" id="h2h-progress-bar"></div></div>
+            <div class="progress-meta"><span id="h2h-sweep-status" role="status">Idle</span><span id="h2h-progress-text">0%</span></div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Condition</th><th>Method</th><th>Frames</th><th>Localized</th><th>5 m</th><th>10 m</th><th>25 m</th><th>50 m</th><th>Median Error</th><th>ms/Frame</th></tr></thead>
+              <tbody id="h2h-batch-tbody"><tr><td colspan="10" class="hint">Run a comparison or load a saved comparison.json. Wilson 95% intervals are shown below each rate.</td></tr></tbody>
+            </table>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Condition</th><th>Test</th><th>p</th><th>p (Holm)</th><th>Result</th></tr></thead>
+              <tbody id="h2h-tests-tbody"><tr><td colspan="5" class="hint">McNemar, Wilcoxon and TOST on the same frames, with Holm correction.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -1387,11 +1689,11 @@
     }
 
     function switchTab(tabId) {
-      const isInspector = tabId === "inspector";
-      $("tab-inspector").setAttribute("aria-selected", String(isInspector));
-      $("tab-sweep").setAttribute("aria-selected", String(!isInspector));
-      $("panel-inspector").classList.toggle("active", isInspector);
-      $("panel-sweep").classList.toggle("active", !isInspector);
+      for (const id of ["inspector", "sweep", "head2head"]) {
+        $(`tab-${id}`).setAttribute("aria-selected", String(id === tabId));
+        $(`panel-${id}`).classList.toggle("active", id === tabId);
+      }
+      if (tabId === "head2head") h2hLoadCatalog();
     }
 
     const MANIPULATION_KEYS = [
@@ -2179,6 +2481,7 @@
         descSel.appendChild(opt);
       }
       if (map.descriptors.includes("gem")) descSel.value = "gem";
+      h2hOnNewScene();
       renderArtifacts(artifacts);
     }
 
@@ -2581,6 +2884,8 @@
         "toggle-bright", "toggle-noise", "toggle-comms",
         "btn-load-scene", "ctrl-source", "ctrl-source-split", "ctrl-source-stub",
         "btn-run-sweep", "btn-compare", "btn-export-config",
+        "btn-h2h-refresh", "btn-h2h-connect", "btn-h2h-export", "btn-h2h-random",
+        "btn-h2h-rerun", "btn-h2h-sweep",
       ];
       for (const id of liveIds) {
         const el = $(id);
@@ -2654,6 +2959,484 @@
       disableLiveOnlyControls();
       applyMapHeader(bundle.map, bundle.artifacts);
       renderStaticScenario();
+    }
+
+    // ---------- Tab 3: head-to-head comparison ----------
+
+    const H2H_FAMILIES = {
+      coarse_to_fine: "Coarse-to-fine",
+      direct_heatmap: "Direct heatmap",
+      retrieval_only: "Retrieval only",
+      classical: "Classical",
+    };
+    const H2H_STATUS = {
+      local_ready: "LOCAL READY",
+      colab_connected: "COLAB CONNECTED",
+      colab_only: "COLAB ONLY",
+      missing_deps: "NOT INSTALLED",
+    };
+    // [request field, control, value of a clean frame]; an empty control means "not set".
+    const H2H_PARAMS = [
+      ["heading_error_deg", "h2h-heading-err", "0"],
+      ["altitude_error_m", "h2h-alt-err", "0"],
+      ["pitch_deg", "h2h-pitch", "0"],
+      ["roll_deg", "h2h-roll", "0"],
+      ["defocus_blur_sigma", "h2h-defocus", "0"],
+      ["motion_blur_px", "h2h-motion", "0"],
+      ["brightness_gain", "h2h-bright", "1"],
+      ["noise_sigma", "h2h-noise", "0"],
+      ["snr_db", "h2h-snr", ""],
+      ["packet_loss_prob", "h2h-loss", "0"],
+      ["search_radius_m", "h2h-radius", ""],
+      ["frames_since_fix", "h2h-frames", "0"],
+      ["transmission_interval_s", "h2h-tx", "1"],
+      ["max_speed_mps", "h2h-speed", "15"],
+    ];
+    const H2H_COLORS = { method_a: "#38bdf8", method_b: "#e879f9" };
+    const h2h = { catalog: [], point: null, result: null, scene: 0, comparing: false, sweeping: false };
+
+    async function h2hRequest(path, body) {
+      const options = body === undefined ? {} : {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      };
+      const resp = await fetch(path, options);
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      return data;
+    }
+
+    function h2hShowError(id, message) {
+      $(id).textContent = message || "";
+      $(id).classList.toggle("hidden", !message);
+    }
+
+    function h2hUpdateButtons() {
+      const off = state.mode === "static" || h2h.comparing || h2h.sweeping;
+      for (const id of ["btn-h2h-random", "btn-h2h-rerun", "btn-h2h-sweep"]) $(id).disabled = off;
+    }
+
+    function h2hRenderMethodInfo() {
+      for (const side of ["a", "b"]) {
+        const method = h2h.catalog.find((m) => m.id === $(`h2h-method-${side}`).value);
+        const pill = $(`h2h-status-${side}`);
+        if (!method) {
+          pill.textContent = "—";
+          continue;
+        }
+        const ready = method.status === "local_ready" || method.status === "colab_connected";
+        pill.className = ready ? "pill-ok" : "pill-warn";
+        pill.textContent = `[${H2H_STATUS[method.status] || method.status}]`;
+        const stub = method.uses_stub ? " Uses stand-in models here." : "";
+        $(`h2h-cite-${side}`).textContent = `${method.citation}. ${method.hint}.${stub}`;
+      }
+    }
+
+    function h2hApplyCatalog(data) {
+      h2h.catalog = data.families.flatMap((f) => f.baselines);
+      const chosen = $("h2h-method-b").value;
+      const select = $("h2h-method-b");
+      select.innerHTML = "";
+      for (const family of data.families) {
+        const group = document.createElement("optgroup");
+        group.label = H2H_FAMILIES[family.family] || family.family;
+        for (const method of family.baselines) {
+          if (method.id === "ours_cascaded") continue;
+          const option = document.createElement("option");
+          option.value = method.id;
+          option.textContent = `${method.name} [${H2H_STATUS[method.status] || method.status}]`;
+          group.appendChild(option);
+        }
+        if (group.children.length > 0) select.appendChild(group);
+      }
+      const isReady = (m) => m.status === "local_ready" && !m.uses_stub && m.id !== "ours_cascaded";
+      const fallback = h2h.catalog.find(isReady);
+      if (h2h.catalog.some((m) => m.id === chosen)) select.value = chosen;
+      else if (fallback) select.value = fallback.id;
+
+      const colab = data.colab;
+      $("btn-h2h-disconnect").disabled = !colab.connected;
+      const gpu = colab.environment && colab.environment.gpu;
+      $("h2h-worker-status").textContent = colab.connected
+        ? `Connected: ${colab.url}${gpu ? ` (${gpu})` : ""}`
+        : "Not connected";
+      if (colab.error) h2hShowError("h2h-worker-error", `Worker lost: ${colab.error}`);
+      h2hRenderMethodInfo();
+    }
+
+    async function h2hLoadCatalog() {
+      if (state.mode === "static") {
+        h2hShowError("h2h-error", "This is a static snapshot. Comparisons need a running backend, but a saved comparison.json can be loaded.");
+        return;
+      }
+      try {
+        h2hApplyCatalog(await h2hRequest("/api/tab3/baselines"));
+      } catch (err) {
+        h2hShowError("h2h-error", `Methods unavailable: ${err.message}`);
+      }
+    }
+
+    async function h2hConnect(url) {
+      h2hShowError("h2h-worker-error", "");
+      $("btn-h2h-connect").disabled = true;
+      try {
+        const token = url ? $("h2h-worker-token").value.trim() : "";
+        h2hApplyCatalog(await h2hRequest("/api/tab3/colab", { url, token }));
+        $("h2h-worker-token").value = "";
+      } catch (err) {
+        h2hShowError("h2h-worker-error", `Connection failed: ${err.message}`);
+      } finally {
+        $("btn-h2h-connect").disabled = false;
+      }
+    }
+
+    function h2hMethods() {
+      return {
+        method_a: $("h2h-method-a").value,
+        method_b: $("h2h-method-b").value,
+        options_a: {
+          descriptor: $("h2h-desc").value,
+          local_matcher: $("h2h-local").value,
+          dense_matcher: $("h2h-dense").value,
+          calibration: $("h2h-calibration").value.trim(),
+        },
+      };
+    }
+
+    function h2hOnNewScene() {
+      h2h.scene += 1;
+      h2h.point = null;
+      h2h.result = null;
+      for (const side of ["a", "b"]) {
+        $(`h2h-map-${side}`).src = state.map.image_data_url;
+        $(`h2h-svg-${side}`).innerHTML = "";
+      }
+      for (const id of ["h2h-img-original", "h2h-img-manipulated"]) $(id).removeAttribute("src");
+      $("h2h-query-meta").textContent = "Both methods get exactly the same frame";
+      $("h2h-score-tbody").innerHTML = `<tr><td colspan="4" class="hint">Click the map or run a random frame.</td></tr>`;
+      $("h2h-stub-note").classList.add("hidden");
+      $("h2h-desc").innerHTML = $("ctrl-desc").innerHTML;
+      $("h2h-desc").value = $("ctrl-desc").value;
+      if ($("panel-head2head").classList.contains("active")) h2hLoadCatalog();
+    }
+
+    function h2hDrawMap(side, keys) {
+      const svg = $(`h2h-svg-${side}`);
+      svg.innerHTML = "";
+      if (!h2h.result || !state.map) return;
+      const { width, height } = state.map;
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      const base = Math.max(2, Math.round(Math.max(width, height) / 400));
+      const query = h2h.result.query_meta;
+      const gt = utmToPixel(query.ground_truth_xy[0], query.ground_truth_xy[1]);
+
+      const drawPose = (p, heading, color) => {
+        if (heading !== null && heading !== undefined) {
+          const rad = (heading * Math.PI) / 180;
+          const length = Math.max(24, Math.max(width, height) / 28);
+          svg.appendChild(svgEl("line", {
+            x1: p.col, y1: p.row,
+            x2: p.col + Math.sin(rad) * length, y2: p.row - Math.cos(rad) * length,
+            stroke: color, "stroke-width": base * 1.5, "stroke-linecap": "round",
+          }));
+        }
+        svg.appendChild(svgEl("circle", {
+          cx: p.col, cy: p.row, r: base * 2.4,
+          fill: color, stroke: "#0b1120", "stroke-width": base * 0.8,
+        }));
+      };
+
+      if (query.prior_xy && query.effective_search_radius_m) {
+        const prior = utmToPixel(query.prior_xy[0], query.prior_xy[1]);
+        svg.appendChild(svgEl("circle", {
+          cx: prior.col, cy: prior.row, r: metresToPx(query.effective_search_radius_m),
+          fill: "none", stroke: "#f59e0b", "stroke-width": base,
+          "stroke-dasharray": `${base * 4} ${base * 3}`,
+        }));
+      }
+      drawPose(gt, query.ground_truth_heading_deg, "#10b981");
+      for (const key of keys) {
+        const method = h2h.result[key];
+        if (!method.predicted_xy) continue;
+        const color = H2H_COLORS[key];
+        const p = utmToPixel(method.predicted_xy[0], method.predicted_xy[1]);
+        if (method.error_radius_m) {
+          svg.appendChild(svgEl("circle", {
+            cx: p.col, cy: p.row, r: metresToPx(method.error_radius_m),
+            fill: color, "fill-opacity": 0.12, stroke: color, "stroke-width": base,
+          }));
+        }
+        svg.appendChild(svgEl("line", {
+          x1: gt.col, y1: gt.row, x2: p.col, y2: p.row,
+          stroke: color, "stroke-width": base, "stroke-dasharray": `${base * 2} ${base * 1.5}`,
+        }));
+        drawPose(p, method.heading_deg, color);
+      }
+      // A ring on top keeps the ground truth visible under an exact estimate.
+      svg.appendChild(svgEl("circle", {
+        cx: gt.col, cy: gt.row, r: base * 4.5,
+        fill: "none", stroke: "#10b981", "stroke-width": base * 1.2,
+      }));
+    }
+
+    function h2hDrawMaps() {
+      const combined = $("h2h-combined").checked;
+      $("h2h-maps").classList.toggle("combined", combined);
+      $("h2h-side-b").classList.toggle("hidden", combined);
+      const result = h2h.result;
+      const nameA = result ? result.method_a.name : "Method A";
+      const nameB = result ? result.method_b.name : "Method B";
+      $("h2h-title-a").textContent = combined ? `${nameA} and ${nameB}` : nameA;
+      $("h2h-title-b").textContent = nameB;
+      h2hDrawMap("a", combined ? ["method_a", "method_b"] : ["method_a"]);
+      h2hDrawMap("b", ["method_b"]);
+    }
+
+    function h2hUnit(value, digits, unit, signed = false) {
+      if (value === null || value === undefined) return "—";
+      const sign = signed && Number(value) > 0 ? "+" : "";
+      return `${sign}${fmtNum(value, digits)}${unit}`;
+    }
+
+    function h2hRenderScore(result) {
+      const a = result.method_a;
+      const b = result.method_b;
+      const delta = result.delta;
+      const where = (m) => (m.executed_on === "colab" ? "Colab worker" : "this backend");
+      $("h2h-score-a").textContent = a.name;
+      $("h2h-score-b").textContent = b.name;
+      const status = (m) => (m.status === "ok" ? "Fixed" : `Rejected${m.message ? `: ${m.message}` : ""}`);
+      const time = (m) => (m.elapsed_ms > 0 ? `${fmtNum(m.elapsed_ms, 0)} ms (${where(m)})` : "—");
+      const radius = (m) => (m.error_radius_m === null ? "N/A" : `${fmtNum(m.error_radius_m, 1)} m`);
+      const speedup = delta.speedup === null ? "" : ` (A is ${fmtNum(delta.speedup, 2)}× as fast)`;
+      const row = (label, key, digits, unit) => [
+        label, h2hUnit(a[key], digits, unit), h2hUnit(b[key], digits, unit),
+        h2hUnit(delta[key], digits, unit, true),
+      ];
+      const rows = [
+        ["Status", status(a), status(b), ""],
+        row("Horizontal Error", "horizontal_error_m", 2, " m"),
+        row("Heading Error", "heading_error_deg", 2, "°"),
+        row("Altitude Error", "altitude_error_pct", 2, " %"),
+        ["Latency", time(a), time(b), speedup ? `${h2hUnit(delta.elapsed_ms, 0, " ms", true)}${speedup}` : "—"],
+        ["Confidence", fmtNum(a.confidence, 3), fmtNum(b.confidence, 3), ""],
+        ["90% Error Radius", radius(a), radius(b), ""],
+        ["Inliers", a.inlier_count ?? "N/A", b.inlier_count ?? "N/A", ""],
+      ];
+      $("h2h-score-tbody").innerHTML = rows
+        .map((cells) => `<tr>${cells.map((c) => `<td>${escHtml(c)}</td>`).join("")}</tr>`)
+        .join("");
+    }
+
+    function h2hShowStubNote(result) {
+      const names = [result.method_a, result.method_b].filter((m) => m.uses_stub).map((m) => m.name);
+      h2hShowError("h2h-stub-note", names.length > 0
+        ? `Stand-in models: the results of ${names.join(" and ")} say nothing about real accuracy.`
+        : "");
+    }
+
+    async function h2hCompare() {
+      if (state.mode === "static" || h2h.comparing || h2h.sweeping) return;
+      const scene = h2h.scene;
+      h2h.comparing = true;
+      h2hUpdateButtons();
+      h2hShowError("h2h-error", "");
+      $("h2h-query-meta").textContent = "Running both methods...";
+      const body = { ...h2hMethods(), seed: Number($("h2h-seed").value || 0) };
+      for (const [name, id] of H2H_PARAMS) {
+        body[name] = $(id).value === "" ? null : Number($(id).value);
+      }
+      if (h2h.point) {
+        body.map_col = h2h.point.col;
+        body.map_row = h2h.point.row;
+      }
+      try {
+        const result = await h2hRequest("/api/tab3/compare", body);
+        if (scene !== h2h.scene) return; // another scene was loaded meanwhile
+        h2h.result = result;
+        const query = result.query_meta;
+        const lost = query.packet_dropped ? " · frame lost in transmission" : "";
+        $("h2h-query-meta").textContent =
+          `${query.frame_id ? `Frame ${query.frame_id}` : `Seed ${query.seed}`} · ${query.frame_size[1]}×${query.frame_size[0]} px${lost}`;
+        $("h2h-img-original").src = result.original_image;
+        $("h2h-img-manipulated").src = result.manipulated_image;
+        h2hShowStubNote(result);
+        h2hRenderScore(result);
+        h2hDrawMaps();
+      } catch (err) {
+        if (scene !== h2h.scene) return;
+        $("h2h-query-meta").textContent = "No new result";
+        h2hShowError("h2h-error", `ERROR: ${err.message}`);
+      } finally {
+        h2h.comparing = false;
+        h2hUpdateButtons();
+      }
+    }
+
+    function h2hRate(metrics, threshold) {
+      const ci = metrics.wilson_95[threshold];
+      const range = ci ? `[${fmtPct(ci.lower)}, ${fmtPct(ci.upper)}]` : "";
+      return `${escHtml(fmtPct(metrics.success_rates[threshold]))}<br /><span class="hint">${escHtml(range)}</span>`;
+    }
+
+    function h2hRenderBatch(result, origin) {
+      if (result.schema !== "head2head_comparison/1") {
+        throw new Error("This is not a comparison file. Create one with scripts/compare_baselines.py.");
+      }
+      const metricRows = [];
+      const testRows = [];
+      const side = Number(result.success_threshold_m);
+      for (const row of result.conditions) {
+        for (const [key, css] of [["method_a", "h2h-a"], ["method_b", "h2h-b"]]) {
+          const m = row[key];
+          const median = m.median_position_error_m === null ? "—" : `${fmtNum(m.median_position_error_m, 1)} m`;
+          metricRows.push(`<tr>
+            <td>${escHtml(row.condition)}</td><td class="${css}">${escHtml(result[key].name)}</td>
+            <td>${escHtml(m.total_frames)}</td><td>${escHtml(fmtPct(m.coverage_rate))}</td>
+            ${["5", "10", "25", "50"].map((t) => `<td>${h2hRate(m, t)}</td>`).join("")}
+            <td>${escHtml(median)}</td><td>${escHtml(fmtNum(m.mean_runtime_s * 1000, 0))}</td>
+          </tr>`);
+        }
+        const tests = [
+          ["mcnemar", `McNemar (success within ${side} m)`, "p_value_exact", "Different", "No difference shown"],
+          ["wilcoxon", `Wilcoxon (error, ${row.num_both_localized} frames both localized)`, "p_value", "Different", "No difference shown"],
+          ["tost", `TOST (equal within ±${fmtPct(result.tost_margin)})`, "p_value", "Equivalent", "Equivalence not shown"],
+        ];
+        for (const [key, label, field, yes, no] of tests) {
+          const test = row[key];
+          const index = result.holm.labels.indexOf(`${row.condition}:${key}`);
+          const cells = test && index >= 0
+            ? [fmtNum(test[field], 4), fmtNum(result.holm.adjusted_p_values[index], 4), result.holm.rejected[index] ? yes : no]
+            : ["—", "—", "Not possible: no frame was localized by both"];
+          testRows.push(`<tr>${[row.condition, label, ...cells].map((c) => `<td>${escHtml(c)}</td>`).join("")}</tr>`);
+        }
+      }
+      $("h2h-batch-tbody").innerHTML = metricRows.join("");
+      $("h2h-tests-tbody").innerHTML = testRows.join("");
+      const stubs = [result.method_a, result.method_b].filter((m) => m.uses_stub).map((m) => m.name);
+      const warning = stubs.length > 0 ? ` · STAND-IN MODELS: ${stubs.join(", ")}` : "";
+      $("h2h-batch-meta").textContent = `${origin}: ${result.scene.name} (${result.scene.split}), seed ${result.seed}${warning}`;
+    }
+
+    function h2hProgress(fraction, text) {
+      const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+      $("h2h-progress-bar").style.width = `${percent}%`;
+      $("h2h-progress-text").textContent = `${percent}%`;
+      $("h2h-sweep-status").textContent = text;
+    }
+
+    function h2hConditions() {
+      return [...document.querySelectorAll("input[name='h2h_conditions']:checked")].map((el) => el.value);
+    }
+
+    async function h2hSweep() {
+      if (state.mode === "static" || h2h.comparing || h2h.sweeping) return;
+      if (h2hConditions().length === 0) {
+        h2hProgress(0, "Select at least one condition.");
+        return;
+      }
+      h2h.sweeping = true;
+      h2hUpdateButtons();
+      h2hProgress(0, "Starting...");
+      try {
+        let job = await h2hRequest("/api/tab3/sweep", {
+          ...h2hMethods(),
+          num_frames: Number($("h2h-num-frames").value || 12),
+          seed: Number($("h2h-batch-seed").value || 0),
+          conditions: h2hConditions(),
+        });
+        const jobPath = `/api/jobs/${encodeURIComponent(job.job_id)}`;
+        while (job.status !== "completed") {
+          if (job.status === "failed") throw new Error(job.error || "unknown error");
+          h2hProgress(Number(job.progress || 0), `Status: ${job.status}`);
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          job = await h2hRequest(jobPath);
+        }
+        h2hRenderBatch(job.result, "Live run");
+        h2hProgress(1, "Completed");
+      } catch (err) {
+        h2hProgress(0, `Failed: ${err.message}`);
+      } finally {
+        h2h.sweeping = false;
+        h2hUpdateButtons();
+      }
+    }
+
+    async function h2hLoadFile(file) {
+      h2hShowError("h2h-worker-error", "");
+      try {
+        h2hRenderBatch(JSON.parse(await file.text()), "Saved file");
+        $("h2h-batch-meta").scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (err) {
+        h2hShowError("h2h-worker-error", `Could not load ${file.name}: ${err.message}`);
+      }
+    }
+
+    async function h2hExport() {
+      h2hShowError("h2h-worker-error", "");
+      try {
+        const data = await h2hRequest("/api/tab3/export-colab", {
+          ...collectSceneParams(),
+          ...h2hMethods(),
+          source: $("ctrl-source").value,
+          num_frames: Number($("h2h-num-frames").value || 12),
+          seed: Number($("h2h-batch-seed").value || 0),
+          conditions: h2hConditions(),
+        });
+        $("h2h-export-cmd").textContent = data.commands.join("\n");
+        ["a", "b"].forEach((side, i) => {
+          $(`h2h-export-yaml-${side}`).textContent = `# Save as ${data.configs[i].path}\n${data.configs[i].yaml}`;
+        });
+        $("h2h-export-notes").textContent = [
+          "Uses the source selected at the top of the page and the settings of the paired batch comparison.",
+          ...data.notes,
+        ].join(" ");
+        $("h2h-export").classList.remove("hidden");
+      } catch (err) {
+        h2hShowError("h2h-worker-error", `Export failed: ${err.message}`);
+      }
+    }
+
+    $("tab-head2head").addEventListener("click", () => switchTab("head2head"));
+    $("btn-h2h-refresh").addEventListener("click", h2hLoadCatalog);
+    $("h2h-method-b").addEventListener("change", h2hRenderMethodInfo);
+    $("btn-h2h-connect").addEventListener("click", () => {
+      const url = $("h2h-worker-url").value.trim();
+      if (url) h2hConnect(url);
+      else h2hShowError("h2h-worker-error", "Enter the worker URL first.");
+    });
+    $("btn-h2h-disconnect").addEventListener("click", () => h2hConnect(""));
+    $("btn-h2h-export").addEventListener("click", h2hExport);
+    $("btn-h2h-load").addEventListener("click", () => $("h2h-file").click());
+    $("h2h-file").addEventListener("change", () => {
+      if ($("h2h-file").files.length > 0) h2hLoadFile($("h2h-file").files[0]);
+      $("h2h-file").value = "";
+    });
+    $("btn-h2h-random").addEventListener("click", () => {
+      h2h.point = null;
+      $("h2h-seed").value = String(Math.floor(Math.random() * 1000000));
+      h2hCompare();
+    });
+    $("btn-h2h-rerun").addEventListener("click", h2hCompare);
+    $("btn-h2h-reset").addEventListener("click", () => {
+      for (const [, id, clean] of H2H_PARAMS) $(id).value = clean;
+    });
+    $("h2h-combined").addEventListener("change", h2hDrawMaps);
+    $("btn-h2h-sweep").addEventListener("click", h2hSweep);
+    for (const side of ["a", "b"]) {
+      $(`h2h-stage-${side}`).addEventListener("click", (ev) => {
+        if (!state.map || state.mode === "static" || h2h.comparing || h2h.sweeping) return;
+        const rect = $(`h2h-map-${side}`).getBoundingClientRect();
+        h2h.point = {
+          col: ((ev.clientX - rect.left) / rect.width) * state.map.width,
+          row: ((ev.clientY - rect.top) / rect.height) * state.map.height,
+        };
+        h2hCompare();
+      });
+    }
+    for (const id of ["h2h-export-cmd", "h2h-export-yaml-a", "h2h-export-yaml-b"]) {
+      $(`btn-copy-${id}`).addEventListener("click", () => copyText(id, `btn-copy-${id}`));
     }
 
     // Event wiring
