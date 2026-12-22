@@ -203,6 +203,8 @@ def run_experiment(
             fitted.save(out_dir / "vlad_pca.npz")
         ext = dino
 
+    is_synthetic = cfg.dataset.name == "synthetic"
+    fits_fresh_vlad = needs_vlad and cfg.retrieval.vlad_model_path is None
     cache_key = FeatureCacheKey(
         dataset=scene.name,
         split=scene.split,
@@ -217,6 +219,10 @@ def run_experiment(
         precision=cfg.retrieval.precision,
         vlad_clusters=cfg.retrieval.vlad_clusters if needs_vlad else None,
         vlad_dim=cfg.retrieval.vlad_dim if needs_vlad else None,
+        map_size=cfg.dataset.map_size if is_synthetic else None,
+        resolution_m=cfg.dataset.resolution_m if is_synthetic else None,
+        seed=cfg.seed if is_synthetic or fits_fresh_vlad else None,
+        vlad_model_path=cfg.retrieval.vlad_model_path if needs_vlad else None,
     )
     cache_metadata = {
         "commit_hash": commit_hash,

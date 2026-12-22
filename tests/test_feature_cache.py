@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 from pathlib import Path
@@ -162,6 +163,49 @@ def test_feature_cache_key_is_deterministic_and_descriptor_order_invariant() -> 
     assert k1.filename().endswith(".npz")
 
 
+def test_feature_cache_key_separates_synthetic_worlds_and_vlad_inputs() -> None:
+    base = FeatureCacheKey(
+        dataset="synthetic",
+        split="dev",
+        model_name="dinov2_vits14",
+        image_size=224,
+        tile_overlap=0.5,
+        altitude_m=80.0,
+        fov_deg=70.0,
+        num_tiles=49,
+        descriptors=("cls", "gem", "vlad"),
+        map_size=2000,
+        resolution_m=0.5,
+        seed=0,
+    )
+    variants = [
+        dataclasses.replace(base, seed=1),
+        dataclasses.replace(base, map_size=1600),
+        dataclasses.replace(base, resolution_m=1.0),
+        dataclasses.replace(base, vlad_model_path="artifacts/a/vlad_pca.npz"),
+    ]
+    digests = {base.digest(), *(v.digest() for v in variants)}
+    assert len(digests) == 1 + len(variants)
+
+
+def test_feature_cache_key_unused_optional_fields_keep_old_digest() -> None:
+    key = FeatureCacheKey(
+        dataset="swissimage",
+        split="dev",
+        map_path="swissimage/dev/orthophoto.tif",
+        model_name="dinov2_vits14",
+        image_size=224,
+        tile_overlap=0.5,
+        altitude_m=100.0,
+        fov_deg=70.0,
+        num_tiles=42,
+        descriptors=("cls", "gem"),
+    )
+    payload = key.canonical_payload()
+    for name in ("map_size", "resolution_m", "seed", "vlad_model_path"):
+        assert name not in payload
+
+
 def test_save_and_load_tile_features_validation(tmp_path: Path) -> None:
     path = tmp_path / "cache" / "bundle.npz"
     cls_arr = np.arange(20, dtype=np.float32).reshape(5, 4)
@@ -318,3 +362,53 @@ def test_run_experiment_feature_cache_parity_and_test_split_guard(tmp_path: Path
             extractor=stub_extractor,
             run_name="blocked",
         )
+
+
+def test_run_experiment_feature_cache_misses_for_a_different_synthetic_seed(
+    tmp_path: Path,
+) -> None:
+    """Regression: two synthetic worlds with different seeds must not share cached tiles."""
+    run_exp = _load_run_experiment_module()
+
+    def stub_extractor(images: list[np.ndarray]) -> dict[str, np.ndarray]:
+        means = np.array([img.mean(axis=(0, 1)) for img in images], dtype=np.float32)
+        unit = means / np.maximum(np.linalg.norm(means, axis=1, keepdims=True), 1e-12)
+        return {"cls": unit, "gem": unit.copy()}
+
+    def _cfg(seed: int) -> ExperimentConfig:
+        return ExperimentConfig(
+            name="cache-seed",
+            seed=seed,
+            dataset=DatasetConfig(
+                name="synthetic",
+                split="dev",
+                map_size=256,
+                resolution_m=1.0,
+                altitude_m=40.0,
+                fov_deg=70.0,
+                num_frames=4,
+                frame_size=32,
+                tile_overlap=0.5,
+            ),
+            retrieval=RetrievalConfig(
+                model_name="dinov2_vits14", image_size=28, batch_size=4, descriptors=("cls", "gem")
+            ),
+            conditions=(ConditionConfig(name="ideal"),),
+        )
+
+    cache_dir = tmp_path / "feature_cache"
+    results = []
+    for seed in (0, 1):
+        path = run_exp.run_experiment(
+            _cfg(seed),
+            data_dir=tmp_path,
+            artifacts_dir=tmp_path / "artifacts",
+            extractor=stub_extractor,
+            run_name=f"seed{seed}",
+            feature_cache_dir=cache_dir,
+        )
+        results.append(json.loads(path.read_text(encoding="utf-8")))
+
+    assert results[0]["feature_cache"]["hit"] is False
+    assert results[1]["feature_cache"]["hit"] is False
+    assert results[0]["feature_cache"]["path"] != results[1]["feature_cache"]["path"]
