@@ -56,6 +56,7 @@ def evaluate_baseline(
     conditions: tuple[ConditionConfig, ...],
     seed: int,
     *,
+    reference: BaselineMap | None = None,
     finished: Mapping[FrameKey, FrameEvaluationRecord] | None = None,
     on_record: Callable[[FrameEvaluationRecord], None] | None = None,
 ) -> list[FrameEvaluationRecord]:
@@ -65,7 +66,8 @@ def evaluate_baseline(
     ``(condition, frame_id)``. Telemetry altitude is the scene's altitude. Frames in ``finished``
     are not localized again; ``on_record`` receives each new record as soon as it exists.
     """
-    reference = BaselineMap(scene.map_image, scene.transform, tuple(scene.tiles), scene.epsg)
+    if reference is None:
+        reference = BaselineMap(scene.map_image, scene.transform, tuple(scene.tiles), scene.epsg)
     records: list[FrameEvaluationRecord] = []
     for cond in conditions:
         for index, item in enumerate(iter_perturbed_queries(scene, cond, seed)):

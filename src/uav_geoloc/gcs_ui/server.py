@@ -9,8 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from uav_geoloc.data import TestSplitAccessError
-from uav_geoloc.gcs_ui.backends import BackendError, ExecutionBackend, LocalBackend
+from uav_geoloc.gcs_ui.backends import (
+    BackendError,
+    ExecutionBackend,
+    LocalBackend,
+    RemoteHTTPBackend,
+)
 from uav_geoloc.gcs_ui.engine import GCSSceneEngine
+from uav_geoloc.gcs_ui.head2head import Head2HeadService
 from uav_geoloc.gcs_ui.jobs import (
     SweepJobManager,
     compare_runs,
@@ -19,6 +25,7 @@ from uav_geoloc.gcs_ui.jobs import (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 _DEFAULT_JOB_MANAGER = SweepJobManager()
+_DEFAULT_HEAD2HEAD = Head2HeadService()
 
 
 def load_index_html() -> bytes:
@@ -47,6 +54,7 @@ def dispatch_request(
     index_html: bytes | None = None,
     backend: ExecutionBackend | None = None,
     job_manager: SweepJobManager | None = None,
+    head2head: Head2HeadService | None = None,
 ) -> tuple[int, str, bytes]:
     """Route a GCS HTTP request to ``(status_code, content_type, body_bytes)``."""
     path = raw_path.split("?", 1)[0]
@@ -72,6 +80,16 @@ def dispatch_request(
     )
 
     try:
+        if path.startswith("/api/tab3/"):
+            return _dispatch_tab3(
+                verb,
+                path,
+                body,
+                active_backend,
+                active_engine,
+                manager,
+                head2head if head2head is not None else _DEFAULT_HEAD2HEAD,
+            )
         if verb == "GET":
             if path == "/api/state":
                 return _json_response(active_backend.state())
@@ -84,6 +102,8 @@ def dispatch_request(
             if path.startswith("/api/jobs/"):
                 job_id = path[len("/api/jobs/") :].strip("/")
                 job = manager.get_job(job_id) if job_id else None
+                if job is None and job_id and isinstance(active_backend, RemoteHTTPBackend):
+                    job = active_backend.forward("GET", f"/api/jobs/{job_id}", None)
                 if job is None:
                     return _json_response(
                         {"error": f"Job not found: {job_id}"}, status=HTTPStatus.NOT_FOUND
@@ -161,6 +181,39 @@ def dispatch_request(
         return _json_response({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
 
+def _dispatch_tab3(
+    verb: str,
+    path: str,
+    body: bytes,
+    backend: ExecutionBackend,
+    engine: GCSSceneEngine | None,
+    manager: SweepJobManager,
+    service: Head2HeadService,
+) -> tuple[int, str, bytes]:
+    """Serve the comparison tab, or pass it on when the whole scene runs on a remote backend."""
+    route = path.removeprefix("/api/tab3/")
+    expected = Head2HeadService.ROUTES.get(route)
+    if expected is None:
+        return _json_response({"error": f"Not found: {path}"}, status=HTTPStatus.NOT_FOUND)
+    if verb != expected:
+        return _json_response(
+            {"error": f"Method not allowed: {verb}"}, status=HTTPStatus.METHOD_NOT_ALLOWED
+        )
+    try:
+        parsed = _parse_json_object(body) if verb == "POST" else {}
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        return _json_response(
+            {"error": f"Invalid JSON payload: {exc}"}, status=HTTPStatus.BAD_REQUEST
+        )
+    status = HTTPStatus.ACCEPTED if route == "sweep" else HTTPStatus.OK
+    if isinstance(backend, RemoteHTTPBackend):
+        payload = backend.forward(verb, path, parsed if verb == "POST" else None)
+        return _json_response(payload, status=status)
+    if engine is None:
+        raise ValueError("The comparison tab needs a loaded scene")
+    return _json_response(service.handle(route, parsed, engine, manager), status=status)
+
+
 class GCSHTTPServer(ThreadingHTTPServer):
     """Threading HTTP server holding a reference to the active ``ExecutionBackend``."""
 
@@ -183,6 +236,7 @@ class GCSHTTPServer(ThreadingHTTPServer):
             self.backend.engine if isinstance(self.backend, LocalBackend) else engine
         )
         self.job_manager = job_manager if job_manager is not None else SweepJobManager()
+        self.head2head = Head2HeadService()
         self.index_html = load_index_html()
         super().__init__(server_address, _GCSRequestHandler)
 
@@ -213,6 +267,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             index_html=self.server.index_html,
             backend=self.server.backend,
             job_manager=self.server.job_manager,
+            head2head=self.server.head2head,
         )
         self._write(status, ctype, body)
 
@@ -227,6 +282,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             index_html=self.server.index_html,
             backend=self.server.backend,
             job_manager=self.server.job_manager,
+            head2head=self.server.head2head,
         )
         self._sync_engine()
         self._write(status, ctype, body)

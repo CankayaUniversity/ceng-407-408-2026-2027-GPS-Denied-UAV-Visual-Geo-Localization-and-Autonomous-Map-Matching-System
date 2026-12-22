@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import fields
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -46,9 +47,23 @@ LOCAL_MATCHERS: dict[str, Callable[..., LocalMatcher]] = {
     "loftr": LoFTRMatcher,
 }
 DENSE_MATCHERS: dict[str, Callable[..., DenseMatcher]] = {"roma": RoMaMatcher}
+MATCHER_PACKAGES = {"superpoint_lightglue": "lightglue", "loftr": "kornia", "roma": "romatch"}
 DESCRIPTORS = ("cls", "gem", "vlad")
 # Set per query by the runner's condition, or fixed for this baseline.
 _RESERVED_SETTINGS = frozenset({"mode", "base_search_radius_m"})
+
+
+def missing_matcher_packages(*matchers: str) -> tuple[str, ...]:
+    """Return packages that are not installed for the given matcher names."""
+    needed = (MATCHER_PACKAGES[name] for name in matchers if name in MATCHER_PACKAGES)
+    return tuple(package for package in needed if find_spec(package) is None)
+
+
+def runnable_matchers() -> tuple[str, ...]:
+    """Return the installed matchers, or nothing if a stage would be left without one."""
+    local = [name for name in LOCAL_MATCHERS if not missing_matcher_packages(name)]
+    dense = [name for name in DENSE_MATCHERS if not missing_matcher_packages(name)]
+    return tuple(local + dense) if local and dense else ()
 
 
 class OursCascadedBaseline:

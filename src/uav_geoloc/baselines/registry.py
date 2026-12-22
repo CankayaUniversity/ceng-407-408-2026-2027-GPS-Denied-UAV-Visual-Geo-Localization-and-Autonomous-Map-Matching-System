@@ -42,6 +42,10 @@ class BaselineRegistry:
             raise KeyError(f"Unknown baseline {baseline_id!r}; registered: {known}")
         return self._specs[baseline_id]
 
+    def has_adapter(self, baseline_id: str) -> bool:
+        """Return whether code to run this baseline is registered."""
+        return baseline_id in self._factories
+
     def specs(self) -> tuple[BaselineSpec, ...]:
         """Return all baselines in registration order."""
         return tuple(self._specs.values())

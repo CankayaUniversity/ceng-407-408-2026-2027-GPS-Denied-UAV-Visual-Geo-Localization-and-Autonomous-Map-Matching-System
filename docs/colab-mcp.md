@@ -301,6 +301,9 @@ python scripts/colab_run.py --script run_baseline --run-name wildnav_bern \
   read from `records.jsonl` and skipped. Resuming is refused if the config or the commit has changed,
   so check out the same commit first. Drive uploads in the background: a few of the last frames may
   be missing after a crash, and they are simply computed again.
+- **Compare two finished runs** with `python scripts/compare_baselines.py ours_bern wildnav_bern`. It
+  writes `wildnav_bern/comparison.json` with Wilson intervals and paired McNemar, Wilcoxon, TOST and
+  Holm results, in the format of the GUI's comparison tab. Runs on different frames are refused.
 - `results.json` lists the GPU and PyTorch version per number of frames under `environments`. Compare
   times per frame only between runs that used one and the same GPU.
 - `--with-lightglue`, `--with-loftr`, `--with-roma` and `--with-baselines` install optional packages.
@@ -313,7 +316,21 @@ python scripts/colab_run.py --script run_baseline --run-name wildnav_bern \
   calibration fitted on validation regions for final results.
 - The held-out split stays locked unless `--allow-test-split` is passed (final evaluation only).
 
-### 5. End-to-End Verification Checklist & Troubleshooting
+### 5. Baseline Worker for the Comparison Tab
+
+If the GUI and scene run on your own machine, single heavy methods can run on a Colab GPU instead:
+
+```bash
+python scripts/colab_baseline_server.py --list    # what is installed, and what each method needs
+python scripts/colab_baseline_server.py           # http://127.0.0.1:8100, for use behind a tunnel
+```
+
+The worker needs `UAV_GEOLOC_COLAB_TOKEN` (at least 16 characters) and refuses every request without
+it. The reference map is uploaded once, up to about 95 MB. For larger maps such as UAV-VisLoc, load the
+whole scene on Colab instead. Most methods from the literature are catalog entries without an adapter
+so far, and the worker says so.
+
+### 6. End-to-End Verification Checklist & Troubleshooting
 
 Before running full experiments on a new Colab runtime, verify:
 
