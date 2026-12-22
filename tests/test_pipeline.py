@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from uav_geoloc.comms_sim import LinkFrameEvent
+from uav_geoloc.comms_sim import LinkFrameEvent, RFChannelConfig, simulate_rf_link
 from uav_geoloc.confidence import (
     REJECTION_MESSAGE,
     ConfidenceCalibrationArtifact,
@@ -304,6 +304,62 @@ def test_rejection_expands_search_radius_and_outage_propagates_uncertainty() -> 
     assert r3.accepted
     assert r3.search_radius_m == pytest.approx(120.0)
     assert r3.state_after.frames_since_fix == 0
+
+
+def test_rejected_received_frames_keep_growing_outage_radius() -> None:
+    """Regression: received-but-rejected frames must not reset the outage clock.
+
+    ``LinkFrameEvent.elapsed_s`` is 0 for every received frame, so using it made the
+    radius stay at ``r_last`` while the drone kept flying without a fix.
+    """
+    world, transform, tiles, index = _build_synthetic_scene()
+    target = tiles[len(tiles) // 2]
+    target_crop = _crop(world, target)
+    frame = render_frame(
+        world,
+        resolution=1.0,
+        east=target.x - 500000.0,
+        north=target.y - 4400000.0,
+        heading_deg=0.0,
+        footprint_m=80.0,
+        size=80,
+    )
+    dense_matcher = _CountingDenseMatcher(target_crop)
+    pipeline = LocalizationPipeline(
+        world,
+        transform,
+        index,
+        _tile_signature,
+        dense_matcher,
+        _make_estimator(threshold=0.5, k_speed=10.0),
+        config=PipelineConfig(mode="dense_all", retrieval_top_k=6),
+    )
+
+    # Every slot is received; times come only from the link events (no timestamp_s).
+    events = simulate_rf_link([0.0, 1.0, 2.0, 3.0], RFChannelConfig(snr_db=None)).events
+    assert all(e.received and e.elapsed_s is not None for e in events[1:])
+    assert [e.elapsed_s for e in events[1:]] == [0.0, 0.0, 0.0]
+
+    def _query(event: LinkFrameEvent) -> PipelineQuery:
+        return PipelineQuery(
+            image=frame, heading_deg=0.0, fov_deg=90.0, altitude_m=40.0, link_event=event
+        )
+
+    r0 = pipeline.localize_frame(_query(events[0]))
+    assert r0.accepted
+    assert r0.error_radius_m is not None
+    r_last = r0.error_radius_m
+    assert r0.state_after.last_reliable_timestamp_s == pytest.approx(0.0)
+
+    dense_matcher.fail_all = True
+    radii = []
+    for event in events[1:]:
+        res = pipeline.localize_frame(_query(event))
+        assert res.status == "rejected"
+        radii.append(res.error_radius_m)
+
+    # r_last + k_speed * (t - t_fix) with k_speed = 10 m/s and t_fix = 0 s.
+    assert radii == pytest.approx([r_last + 10.0, r_last + 20.0, r_last + 30.0])
 
 
 def test_full_map_fallback_and_run_sequence_validation() -> None:

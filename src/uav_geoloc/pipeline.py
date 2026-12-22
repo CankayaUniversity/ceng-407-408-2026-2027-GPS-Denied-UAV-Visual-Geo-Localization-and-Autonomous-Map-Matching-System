@@ -336,16 +336,29 @@ class LocalizationPipeline:
     def _crop_tile(self, tile: Tile) -> np.ndarray:
         return self._map_image[tile.row : tile.row + tile.size, tile.col : tile.col + tile.size]
 
+    @staticmethod
+    def _query_timestamp_s(query: PipelineQuery) -> float | None:
+        """Return the frame time, falling back to the RF link event's slot time."""
+        if query.timestamp_s is not None:
+            return float(query.timestamp_s)
+        if query.link_event is not None:
+            return float(query.link_event.timestamp_s)
+        return None
+
     def _elapsed_since_fix(
         self,
         query: PipelineQuery,
         prior_state: TrackerState,
         next_frames_since_fix: int,
     ) -> float:
-        if query.link_event is not None and query.link_event.elapsed_s is not None:
-            return max(0.0, float(query.link_event.elapsed_s))
-        if query.timestamp_s is not None and prior_state.last_reliable_timestamp_s is not None:
-            return max(0.0, float(query.timestamp_s - prior_state.last_reliable_timestamp_s))
+        """Seconds since the last *accepted* fix.
+
+        ``LinkFrameEvent.elapsed_s`` counts from the last *received* frame, which resets on
+        every received-but-rejected frame, so it must not drive the outage radius.
+        """
+        now_s = self._query_timestamp_s(query)
+        if now_s is not None and prior_state.last_reliable_timestamp_s is not None:
+            return max(0.0, now_s - prior_state.last_reliable_timestamp_s)
         return float(next_frames_since_fix * self._config.transmission_interval_s)
 
     def _propagated_outage_radius(
@@ -548,7 +561,7 @@ class LocalizationPipeline:
             next_state = TrackerState(
                 last_reliable_xy=(pose.x, pose.y),
                 last_error_radius_m=assessment.error_radius_m,
-                last_reliable_timestamp_s=query.timestamp_s,
+                last_reliable_timestamp_s=self._query_timestamp_s(query),
                 frames_since_fix=0,
             )
             status: FrameStatus = "accepted"
