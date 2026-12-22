@@ -11,13 +11,14 @@ from uav_geoloc.tiling import make_tiles
 
 def scene_from_flight(flight: FlightSequence, cfg: DatasetConfig) -> DatasetScene:
     """Load the flight's map and frames, with tiles sized to the mean query footprint."""
-    if not flight.satellite_map_path.is_file():
+    absent = [path for path in flight.satellite_map_paths if not path.is_file()]
+    if absent:
         raise FileNotFoundError(
-            f"{cfg.name} satellite map not found: {flight.satellite_map_path}. "
+            f"{cfg.name} satellite map not found: {absent[0]}. "
             "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
         )
 
-    map_image, transform, epsg = load_utm_map(str(flight.satellite_map_path))
+    map_image, transform, epsg = load_utm_map(flight.satellite_map_paths)
     metres_per_pixel = abs(transform[0])
     selected_frames = flight.frames[: cfg.num_frames] if cfg.num_frames > 0 else flight.frames
     footprint_m = float(sum(f.footprint_m for f in selected_frames) / len(selected_frames))

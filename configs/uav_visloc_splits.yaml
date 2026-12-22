@@ -166,7 +166,11 @@ regions:
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/09/drone
     metadata_csv: uav_visloc/09/09.csv
-    satellite_map: uav_visloc/09/satellite09.tif
+    satellite_map:  # delivered in four parts
+      - uav_visloc/09/satellite09_01-01.tif
+      - uav_visloc/09/satellite09_01-02.tif
+      - uav_visloc/09/satellite09_02-01.tif
+      - uav_visloc/09/satellite09_02-02.tif
 
   - id: "10"
     split: test
