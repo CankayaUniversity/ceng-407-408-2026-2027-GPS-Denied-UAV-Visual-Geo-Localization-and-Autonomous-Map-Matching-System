@@ -220,6 +220,43 @@ about 40 MB per year. In the GUI, select the SWISSIMAGE source and then an area 
 
 ---
 
+## Live GCS Backend on Colab (Drive Data, Local GUI)
+
+The scenes, models and datasets run on Colab; the GUI runs on your machine and shows them.
+
+1. Open `notebooks/colab_runtime.ipynb` in Colab, choose a GPU runtime and run the cells. The last cell
+   calls `scripts/colab_serve.py` and prints two lines:
+
+   ```dotenv
+   UAV_GEOLOC_COLAB_BACKEND_URL=<address of this session>
+   UAV_GEOLOC_COLAB_TOKEN=<token>
+   ```
+
+2. Paste them into the untracked `.env` on your machine and start the GUI:
+
+   ```bash
+   uv run python scripts/launch_gcs_ui.py
+   ```
+
+What the script does:
+
+- **Project folder:** `--drive-root`, or the shared folder with `UAV_GEOLOC_DRIVE_FOLDER_ID` (add a
+  shortcut to it to "My Drive"), or `MyDrive/uav-geoloc`. If UAV-VisLoc is stored somewhere else on
+  your Drive, add a shortcut to it inside `uav-geoloc/data/`.
+- **Data:** `dev` and `val` regions are linked, never `test`. SWISSIMAGE areas, tile features, model
+  weights and results are saved on Drive, so the next session reuses them.
+- **Access:** every request needs the token. To keep one token between sessions, put
+  `UAV_GEOLOC_COLAB_TOKEN` (at least 16 characters) into the `.env` on Drive. Otherwise a new one is
+  made each time. The address always changes. Anyone with both can use your session, so do not share
+  them, and never commit the notebook with outputs.
+- **Tunnel:** a Cloudflare quick tunnel, meant for testing. A single request may take at most about
+  100 s. If loading a large scene runs into that limit, the backend keeps working: wait a little and
+  reload the page.
+- `--serve worker` starts only the baseline worker for the comparison tab, for scenes that run on your
+  own machine. `--dry-run` shows the folders and commands. `--skip-install` is for repeat runs.
+
+---
+
 ## Running Reproducible Experiments on Colab
 
 Colab ships with a pre-installed, CUDA-matched `torch` + `numpy` stack. Reinstalling
