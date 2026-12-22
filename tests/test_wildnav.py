@@ -2,11 +2,12 @@
 
 import json
 import math
-import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
+import torch
 
 from uav_geoloc.baselines import BaselineMap, BaselineQuery, default_registry
 from uav_geoloc.baselines.homography import pose_from_homography
@@ -15,7 +16,8 @@ from uav_geoloc.baselines.runner import (
     query_from_flight_frame,
     run_baseline_experiment,
 )
-from uav_geoloc.baselines.wildnav import WildNavBaseline, WildNavConfig, _outline_centroid
+from uav_geoloc.baselines.superglue import SUPERGLUE_DIR_ENV, SuperPointSuperGlueMatcher
+from uav_geoloc.baselines.wildnav import WildNavBaseline, WildNavConfig, _gray_as_read_from_png
 from uav_geoloc.config import ConditionConfig, DatasetConfig
 from uav_geoloc.data import CameraMetadata, FlightFrame
 from uav_geoloc.datasets import DatasetScene, load_dataset
@@ -68,13 +70,16 @@ class StubMatcher:
     """Returns scripted correspondences per map tile, recognized by its pixels."""
 
     def __init__(self, reference: BaselineMap, script: dict[int, LocalMatchResult]) -> None:
-        self._script = [(reference.crop(reference.tiles[i]), m) for i, m in script.items()]
+        self._script = [
+            (_gray_as_read_from_png(reference.crop(reference.tiles[i])), m)
+            for i, m in script.items()
+        ]
         self.calls = 0
 
     def match(self, query_rgb: np.ndarray, tile_rgb: np.ndarray) -> LocalMatchResult:
         self.calls += 1
         for crop, matches in self._script:
-            if np.array_equal(crop, tile_rgb):
+            if np.array_equal(crop, tile_rgb[..., 0]):
                 return matches
         return LocalMatchResult(np.empty((0, 2)), np.empty((0, 2)))
 
@@ -91,15 +96,16 @@ CONFIG = WildNavConfig(resize_max_px=None)
 
 
 def test_exact_4dof_pose(reference: BaselineMap) -> None:
-    # Tile 3 starts at (100, 100). Frame centre at tile pixel (60, 80), 1.5 map px per frame px.
+    # Tile 3 starts at (100, 100). Frame centre at tile pixel (60.4, 80.4), truncated,
+    # with 1.5 map px per frame px.
     tile = reference.tiles[3]
     assert (tile.col, tile.row) == (100, 100)
-    matcher = StubMatcher(reference, {3: _matches(_similarity(1.5, 20.0, (60.0, 80.0)), 30)})
+    matcher = StubMatcher(reference, {3: _matches(_similarity(1.5, 20.0, (60.4, 80.4)), 30)})
     result = WildNavBaseline(matcher, config=CONFIG).localize(_query(reference, heading_deg=350.0))
     assert matcher.calls == len(reference.tiles)
     assert result.accepted
-    assert result.x == pytest.approx(E0 + 160.5, abs=1e-3)
-    assert result.y == pytest.approx(N0 - 180.5, abs=1e-3)
+    assert result.x == pytest.approx(E0 + 160.0, abs=1e-6)
+    assert result.y == pytest.approx(N0 - 180.0, abs=1e-6)
     assert result.heading_deg == pytest.approx(10.0, abs=1e-3)
     # 100 px * 1.5 m = 150 m footprint, and altitude is half of that at a 90 deg FOV.
     assert result.altitude_m == pytest.approx(75.0, abs=1e-3)
@@ -108,11 +114,11 @@ def test_exact_4dof_pose(reference: BaselineMap) -> None:
 
 def test_picks_most_matches_even_with_fewer_inliers(reference: BaselineMap) -> None:
     clean = _matches(_similarity(1.0, 0.0, (100.0, 100.0)), 30)
-    noisy = _matches(_similarity(1.0, 0.0, (100.0, 100.0)), 20, outliers=20)
+    noisy = _matches(_similarity(1.0, 0.0, (100.4, 100.4)), 20, outliers=20)
     matcher = StubMatcher(reference, {0: clean, 3: noisy})
     result = WildNavBaseline(matcher, config=CONFIG).localize(_query(reference))
     assert result.match_count == 40
-    assert result.x == pytest.approx(E0 + 200.5, abs=1e-2)
+    assert result.x == pytest.approx(E0 + 200.0, abs=1e-6)
     assert result.accepted  # low inlier ratio is reported, never used to reject
     assert result.confidence == pytest.approx(result.inlier_count / 40)  # type: ignore[operator]
 
@@ -125,18 +131,20 @@ def test_rejections(reference: BaselineMap) -> None:
     few = run(_matches(np.eye(3), 3))
     assert (few.accepted, few.message) == (False, "not matched")
     assert few.x is None
-    outside = run(_matches(_similarity(1.0, 0.0, (-20.0, 100.0)), 20))
-    assert not outside.accepted
-    assert "outside" in outside.message
-    collinear = LocalMatchResult(np.arange(20.0).reshape(10, 2), np.arange(20.0).reshape(10, 2))
-    assert not run(collinear).accepted
+    beyond = run(_matches(_similarity(1.0, 0.0, (210.0, 100.0)), 20))
+    assert not beyond.accepted
+    assert "beyond" in beyond.message
+    # The authors' code mirrors a negative centre back inside instead of rejecting it.
+    mirrored = run(_matches(_similarity(1.0, 0.0, (-20.4, 100.4)), 20))
+    assert (mirrored.x, mirrored.y) == pytest.approx((E0 + 20.0, N0 - 100.0))
+    assert not run(LocalMatchResult(np.ones((10, 2)), np.ones((10, 2)))).accepted
     good = _matches(_similarity(1.0, 0.0, (100.0, 100.0)), 20)
     assert not run(good, prior_xy=(0.0, 0.0), search_radius_m=1.0).accepted
 
 
-def test_resizing_does_not_shift_the_pose(reference: BaselineMap) -> None:
-    truth = _similarity(1.0, 0.0, (90.0, 110.0))
-    crop = reference.crop(reference.tiles[0])
+def test_resizing_matches_the_reference_rounding(reference: BaselineMap) -> None:
+    truth = _similarity(1.0, 0.0, (90.2, 110.2))
+    crop = _gray_as_read_from_png(reference.crop(reference.tiles[0]))
 
     class ResizedMatcher:
         """Answers in resized pixels: frame 100 -> 400 px, tile 200 -> 400 px."""
@@ -144,6 +152,7 @@ def test_resizing_does_not_shift_the_pose(reference: BaselineMap) -> None:
         def match(self, query_rgb: np.ndarray, tile_rgb: np.ndarray) -> LocalMatchResult:
             assert query_rgb.shape == tile_rgb.shape == (400, 400, 3)
             native = _matches(truth, 20)
+            assert np.array_equal(tile_rgb[..., 0], tile_rgb[..., 1])  # grayscale
             if abs(tile_rgb.mean() - crop.mean()) > 0.2:
                 return LocalMatchResult(np.empty((0, 2)), np.empty((0, 2)))
             return LocalMatchResult(
@@ -153,17 +162,21 @@ def test_resizing_does_not_shift_the_pose(reference: BaselineMap) -> None:
     result = WildNavBaseline(ResizedMatcher(), config=WildNavConfig(resize_max_px=400)).localize(
         _query(reference)
     )
-    assert result.x == pytest.approx(E0 + 90.5, abs=1e-3)
-    assert result.y == pytest.approx(N0 - 110.5, abs=1e-3)
+    # Resized pixel (90.2 + 0.5) * 2 - 0.5 = 180.9 is truncated to 180, i.e. 90 m at 1 m/px.
+    assert (result.x, result.y) == pytest.approx((E0 + 90.0, N0 - 110.0))
+    assert result.altitude_m == pytest.approx(50.0, abs=1e-3)
+
+
+def test_grayscale_matches_reading_a_png_file(tmp_path: Path) -> None:
+    image = make_world(64, seed=1)
+    path = tmp_path / "map.png"
+    assert cv2.imwrite(str(path), image[..., ::-1])
+    expected = cv2.imread(str(path), 0)
+    assert np.array_equal(_gray_as_read_from_png(image), expected)
+    assert not np.array_equal(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), expected)
 
 
 def test_homography_helpers_exact_values() -> None:
-    square = np.array([[0.0, 0.0], [0.0, 2.0], [4.0, 2.0], [4.0, 0.0]])
-    centroid = _outline_centroid(square)
-    assert centroid is not None
-    assert centroid == pytest.approx([2.0, 1.0])
-    assert _outline_centroid(np.array([[0.0, 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]])) is None
-
     transform = (0.5, 0.0, 100.0, 0.0, -0.5, 200.0)
     pose = pose_from_homography(np.eye(3), (11, 21), transform, offset_px=(4.0, 6.0))
     assert pose is not None
@@ -185,12 +198,53 @@ def test_config_validation(bad: dict[str, float]) -> None:
         WildNavConfig(**bad)  # type: ignore[arg-type]
 
 
-def test_registry_creates_wildnav_without_loading_weights(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("uav_geoloc.baselines.base.find_spec", lambda name: object())
-    adapter = default_registry().create("wildnav", min_matches=6)
+def test_registry_creates_wildnav_with_superglue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(SUPERGLUE_DIR_ENV, raising=False)
+    with pytest.raises(ValueError, match=SUPERGLUE_DIR_ENV):
+        default_registry().create("wildnav")
+    adapter = default_registry().create("wildnav", superglue_dir=tmp_path)
     assert isinstance(adapter, WildNavBaseline)
-    assert adapter.config == WildNavConfig(resize_max_px=800, min_matches=6)
-    assert "lightglue" not in sys.modules
+    assert adapter.config == WildNavConfig(800, 4, 5.0)
+    assert default_registry().readiness("wildnav") == "colab_only"
+    monkeypatch.setenv(SUPERGLUE_DIR_ENV, str(tmp_path))
+    assert default_registry().readiness("wildnav") == "local_ready"
+    gray = np.zeros((8, 8, 3), dtype=np.uint8)
+    with pytest.raises(FileNotFoundError, match=r"matching\.py"):
+        SuperPointSuperGlueMatcher(tmp_path).match(gray, gray)
+
+
+def test_superglue_adapter_selects_matches() -> None:
+    class Network:
+        """Mimics the official network's interface."""
+
+        superpoint_calls = 0
+
+        def superpoint(self, data: dict) -> dict:
+            self.superpoint_calls += 1
+            assert data["image"].shape == (1, 1, 6, 8)
+            assert float(data["image"].max()) == pytest.approx(1.0)
+            points = torch.tensor([[1.0, 2.0], [3.0, 4.0], [5.0, 1.0]])
+            return {"keypoints": [points], "scores": [points[:, 0]], "descriptors": [points.T]}
+
+        def __call__(self, data: dict) -> dict:
+            assert {"keypoints0", "scores0", "descriptors0", "image0", "image1"} <= set(data)
+            return {
+                "keypoints1": [torch.tensor([[7.0, 5.0], [6.0, 3.0]])],
+                "matches0": torch.tensor([[1, -1, 0]]),
+                "matching_scores0": torch.tensor([[0.9, 0.0, 0.6]]),
+            }
+
+    network = Network()
+    matcher = SuperPointSuperGlueMatcher(network=network, device="cpu")
+    white = np.full((6, 8, 3), 255, dtype=np.uint8)
+    for _ in range(2):
+        result = matcher.match(white, white.copy())
+        assert result.query_pts.tolist() == [[1.0, 2.0], [5.0, 1.0]]
+        assert result.tile_pts.tolist() == [[6.0, 3.0], [7.0, 5.0]]
+        assert result.scores == pytest.approx([0.9, 0.6])
+    assert network.superpoint_calls == 1  # query features are reused across reference images
 
 
 # ---------- runner ----------
@@ -286,8 +340,6 @@ def test_runner_guards_test_split_and_config(tmp_path: Path) -> None:
 
 
 def test_flight_frame_becomes_a_query(reference: BaselineMap, tmp_path: Path) -> None:
-    import cv2
-
     image = np.zeros((6, 8, 3), dtype=np.uint8)
     image[..., 0] = 200
     path = tmp_path / "frame.png"

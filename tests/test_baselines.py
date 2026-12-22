@@ -13,10 +13,10 @@ from uav_geoloc.baselines import (
     BaselineQuery,
     BaselineRegistry,
     BaselineSpec,
-    base,
     default_registry,
 )
 from uav_geoloc.baselines.classical import ClassicalConfig
+from uav_geoloc.baselines.superglue import SUPERGLUE_DIR_ENV
 from uav_geoloc.confidence import ConfidenceCalibrationArtifact, ConfidenceEstimator
 from uav_geoloc.evaluation import circular_heading_error_deg, evaluate_records
 from uav_geoloc.matching import LocalMatchResult
@@ -153,11 +153,8 @@ def test_predictions_feed_the_evaluation_module() -> None:
 
 def test_default_catalog_is_complete_and_grouped(monkeypatch: pytest.MonkeyPatch) -> None:
     registry = default_registry()
-    # WildNav has an adapter; treat its learned matcher as not installed on any machine.
-    real_find_spec = base.find_spec
-    monkeypatch.setattr(
-        base, "find_spec", lambda name: None if name == "lightglue" else real_find_spec(name)
-    )
+    # WildNav has an adapter, but is only ready once its SuperGlue checkout is configured.
+    monkeypatch.delenv(SUPERGLUE_DIR_ENV, raising=False)
     assert {s.id for s in registry.specs()} == LITERATURE_IDS | LOCAL_IDS
     assert {i for i in LITERATURE_IDS if registry.readiness(i) == "colab_only"} == LITERATURE_IDS
     assert {i for i in LOCAL_IDS if registry.readiness(i) == "local_ready"} == LOCAL_IDS

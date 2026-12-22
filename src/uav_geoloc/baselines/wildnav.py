@@ -1,25 +1,30 @@
 """WildNav baseline (Gurgu et al., 2022, arXiv:2210.09727).
 
-Re-implements the procedure of the reference code, https://github.com/TIERS/wildnav (BSD-3-Clause):
+Reproduces the procedure of the authors' code, https://github.com/TIERS/wildnav (BSD-3-Clause):
 
-1. match the drone image against every reference image, resized to a longest side of 800 px;
-2. with at least 4 matches, fit a homography with RANSAC (5 px threshold);
-3. choose the reference image with the most matches, counted before RANSAC;
-4. report the centroid of the projected image outline, unless it falls outside that reference image.
+1. north-align the drone photo with its recorded yaw (section V of the paper);
+2. convert to grayscale, rounding as their PNG reading does, and resize to a longest side of
+   800 px, as for every reference image;
+3. match against every reference image with SuperPoint and SuperGlue (settings and set-up in
+   ``uav_geoloc.baselines.superglue``);
+4. with at least 4 matches, fit a homography with RANSAC (5 px threshold);
+5. choose the reference image with the most matches, counted before RANSAC;
+6. report the centroid of the projected photo outline.
 
-There is no confidence threshold: a wrong match is still reported. ``confidence`` holds the inlier
-ratio for analysis only.
+Behaviour of the authors' code that is kept on purpose, because it affects the results:
 
-Reference matcher settings: SuperPoint (keypoint threshold 0.01, NMS radius 4, no keypoint limit)
-and SuperGlue (outdoor weights, 20 Sinkhorn iterations, match threshold 0.5).
+- the centroid is truncated to whole pixels of the resized reference image;
+- a centroid beyond the right or bottom edge is "not matched", while one beyond the left or top
+  edge is mirrored back inside (their ``abs()``);
+- there is no confidence threshold, so wrong matches are reported. ``confidence`` holds the inlier
+  ratio for analysis only.
 
-Differences from the reference, to state with any result:
+Additions: heading and altitude come from the same homography (the paper has position only), and
+OpenCV's RANSAC is seeded. The 15 degree yaw correction in the paper fixes a fault of the authors'
+own compass and is not applied.
 
-- SuperGlue is replaced by LightGlue (optional ``lightglue`` package), with this project's
-  settings, so numbers are not directly comparable with the paper. Any ``LocalMatcher`` can be used.
-- Frames are north-aligned with telemetry; the reference code expects them already rotated.
-- Heading and altitude are derived from the same homography; the reference reports position only.
-- The centroid must lie inside the reference image on all sides; the reference checks two of them.
+The paper counts a photo as localized when its error is below 50 m, and its mean error covers only
+those photos: 77 localized with a mean error of 15.82 m on dataset 1.
 """
 
 from __future__ import annotations
@@ -32,12 +37,9 @@ from typing import Any
 import numpy as np
 
 from uav_geoloc.baselines.base import BaselinePrediction, BaselineQuery, BaselineSpec
-from uav_geoloc.baselines.homography import (
-    pixels_to_utm,
-    pose_from_homography,
-    project_points,
-)
-from uav_geoloc.matching import LocalMatcher, LocalMatchResult, SuperPointLightGlueMatcher
+from uav_geoloc.baselines.homography import pose_from_homography
+from uav_geoloc.baselines.superglue import SUPERGLUE_DIR_ENV, SuperPointSuperGlueMatcher
+from uav_geoloc.matching import LocalMatcher, LocalMatchResult
 from uav_geoloc.retrieval import preprocess_query
 from uav_geoloc.tiling import Tile
 
@@ -47,7 +49,8 @@ WILDNAV_SPEC = BaselineSpec(
     citation="Gurgu et al., 2022",
     family="coarse_to_fine",
     execution_tier="colab_heavy",
-    optional_packages=("cv2", "torch", "lightglue"),
+    optional_packages=("cv2", "torch"),
+    required_dir_env=SUPERGLUE_DIR_ENV,
 )
 # Same procedure without learned features. A fallback for CPU runs, not a stand-in for WildNav.
 WILDNAV_SIFT_SPEC = BaselineSpec(
@@ -105,23 +108,27 @@ class SiftMatcher:
         )
 
 
+def _gray_as_read_from_png(image: np.ndarray) -> np.ndarray:
+    """Convert to grayscale exactly as the authors' code does, by reading a PNG as grayscale.
+
+    That path rounds down where ``cvtColor`` rounds to nearest, which changes SuperGlue's matches.
+    """
+    import cv2
+
+    bgr = np.ascontiguousarray(image[..., ::-1])
+    ok, encoded = cv2.imencode(".png", bgr, [cv2.IMWRITE_PNG_COMPRESSION, 0])
+    if not ok:
+        raise ValueError("Could not encode the image as PNG")
+    return np.asarray(cv2.imdecode(encoded, cv2.IMREAD_GRAYSCALE))
+
+
 @dataclass(frozen=True)
 class _TileMatch:
     tile: Tile
     match_count: int
     inlier_count: int
-    homography: np.ndarray
-    centroid: np.ndarray  # tile pixels
-
-
-def _outline_centroid(corners: np.ndarray) -> np.ndarray | None:
-    """Area centroid of a polygon, or ``None`` when it has no area."""
-    following = np.roll(corners, -1, axis=0)
-    cross = corners[:, 0] * following[:, 1] - following[:, 0] * corners[:, 1]
-    area2 = float(cross.sum())
-    if abs(area2) < 1e-6:
-        return None
-    return ((corners + following) * cross[:, None]).sum(axis=0) / (3.0 * area2)
+    homography: np.ndarray  # frame pixels to tile pixels
+    centre_ratio: tuple[float, float]  # position within the tile, as in the authors' code
 
 
 class WildNavBaseline:
@@ -136,27 +143,28 @@ class WildNavBaseline:
     ) -> None:
         self.spec = spec
         self.config = config if config is not None else WildNavConfig()
-        self._matcher = matcher if matcher is not None else SuperPointLightGlueMatcher()
+        self._matcher = matcher if matcher is not None else SuperPointSuperGlueMatcher()
 
-    def _resize(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Resize to the configured longest side; also return the (x, y) scale applied."""
+    def _prepare(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Grayscale, then resize to the configured longest side; also return the (x, y) scale."""
         import cv2
 
-        height, width = image.shape[:2]
+        gray = _gray_as_read_from_png(image)
+        height, width = gray.shape
         limit = self.config.resize_max_px
-        if limit is None or max(height, width) == limit:
-            return np.ascontiguousarray(image), np.ones(2)
-        factor = limit / max(height, width)
-        new_w, new_h = max(1, round(width * factor)), max(1, round(height * factor))
-        resized = cv2.resize(np.ascontiguousarray(image), (new_w, new_h))
-        return np.asarray(resized), np.array([new_w / width, new_h / height])
+        new_w, new_h = width, height
+        if limit is not None:
+            factor = limit / max(height, width)
+            new_w, new_h = max(1, round(width * factor)), max(1, round(height * factor))
+            gray = np.asarray(cv2.resize(gray, (new_w, new_h), interpolation=cv2.INTER_AREA))
+        return np.dstack([gray] * 3), np.array([new_w / width, new_h / height])
 
     def _match_tile(
         self, query: BaselineQuery, frame: np.ndarray, frame_scale: np.ndarray, tile: Tile
     ) -> _TileMatch | None:
         import cv2
 
-        crop, crop_scale = self._resize(query.map.crop(tile))
+        crop, crop_scale = self._prepare(query.map.crop(tile))
         matched = self._matcher.match(frame, crop)
         if matched.num_matches < self.config.min_matches:
             return None
@@ -167,26 +175,33 @@ class WildNavBaseline:
         if resized_h is None or mask is None:
             return None
 
-        # Undo the resizing, keeping (0, 0) at the centre of the first pixel.
+        height, width = frame.shape[:2]
+        corners = np.array(
+            [[0, 0], [0, height - 1], [width - 1, height - 1], [width - 1, 0]], dtype=np.float32
+        )
+        outline = cv2.perspectiveTransform(corners.reshape(-1, 1, 2), resized_h)
+        moments = cv2.moments(outline)
+        if moments["m00"] == 0.0:
+            return None
+        centre = (int(moments["m10"] / moments["m00"]), int(moments["m01"] / moments["m00"]))
+
+        # For heading and altitude, undo the resizing with (0, 0) at the first pixel's centre.
         def resizing(scale: np.ndarray) -> np.ndarray:
             shift = scale / 2.0 - 0.5
             return np.array([[scale[0], 0.0, shift[0]], [0.0, scale[1], shift[1]], [0.0, 0.0, 1.0]])
 
-        homography = np.linalg.inv(resizing(crop_scale)) @ resized_h @ resizing(frame_scale)
-        height, width = query.image.shape[:2]
-        corners = np.array(
-            [[0, 0], [0, height - 1], [width - 1, height - 1], [width - 1, 0]], dtype=np.float64
+        return _TileMatch(
+            tile,
+            matched.num_matches,
+            int(mask.sum()),
+            np.linalg.inv(resizing(crop_scale)) @ resized_h @ resizing(frame_scale),
+            (centre[0] / crop.shape[1], centre[1] / crop.shape[0]),
         )
-        outline = project_points(homography, corners)
-        centroid = _outline_centroid(outline) if outline is not None else None
-        if centroid is None:
-            return None
-        return _TileMatch(tile, matched.num_matches, int(mask.sum()), homography, centroid)
 
     def localize(self, query: BaselineQuery) -> BaselinePrediction:
         start = time.perf_counter()
         aligned = preprocess_query(query.image, query.heading_deg)
-        frame, frame_scale = self._resize(aligned)
+        frame, frame_scale = self._prepare(aligned)
         best: _TileMatch | None = None
         for tile in query.candidate_tiles():
             result = self._match_tile(query, frame, frame_scale, tile)
@@ -205,11 +220,15 @@ class WildNavBaseline:
 
         if best is None:
             return rejected("not matched")
-        if not np.all((best.centroid >= -0.5) & (best.centroid <= best.tile.size - 0.5)):
-            return rejected("centre outside the matched reference image")
+        ratio_x, ratio_y = best.centre_ratio
+        if ratio_x >= 1.0 or ratio_y >= 1.0:
+            return rejected("centre beyond the matched reference image")
 
         offset = (float(best.tile.col), float(best.tile.row))
-        x, y = pixels_to_utm(best.centroid[None] + np.array(offset), query.map.transform)[0]
+        a, b, c, d, e, f = query.map.transform
+        col = best.tile.col + abs(ratio_x) * best.tile.size
+        row = best.tile.row + abs(ratio_y) * best.tile.size
+        x, y = a * col + b * row + c, d * col + e * row + f
         pose = pose_from_homography(
             best.homography, aligned.shape[:2], query.map.transform, offset_px=offset
         )
@@ -223,8 +242,8 @@ class WildNavBaseline:
             self.spec.id,
             "accepted",
             time.perf_counter() - start,
-            x=float(x),
-            y=float(y),
+            x=x,
+            y=y,
             heading_deg=heading_deg,
             altitude_m=altitude_m,
             confidence=best.inlier_count / best.match_count,
@@ -235,8 +254,9 @@ class WildNavBaseline:
 
 
 def create_wildnav(**config: Any) -> WildNavBaseline:
-    """Registry factory: WildNav with SuperPoint + LightGlue."""
-    return WildNavBaseline(config=WildNavConfig(**config))
+    """Registry factory: WildNav with the official SuperGlue checkout."""
+    checkout = config.pop("superglue_dir", None)
+    return WildNavBaseline(SuperPointSuperGlueMatcher(checkout), config=WildNavConfig(**config))
 
 
 def create_wildnav_sift(**config: Any) -> WildNavBaseline:
