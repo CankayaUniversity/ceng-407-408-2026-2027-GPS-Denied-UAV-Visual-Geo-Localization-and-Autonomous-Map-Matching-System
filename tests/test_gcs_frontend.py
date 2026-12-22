@@ -10,7 +10,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+import yaml
 
+from uav_geoloc.config import ConditionConfig
 from uav_geoloc.gcs_ui import (
     GCSSceneEngine,
     dispatch_request,
@@ -18,7 +20,7 @@ from uav_geoloc.gcs_ui import (
     load_index_html,
     make_offline_stub_extractor,
 )
-from uav_geoloc.gcs_ui.jobs import _parse_condition
+from uav_geoloc.gcs_ui.jobs import _parse_condition, export_experiment_config
 
 VOID_TAGS = frozenset(
     {
@@ -594,3 +596,16 @@ def test_head2head_requests_are_accepted_by_the_server() -> None:
     assert status == 200, result
     # The start values of the controls leave the frame unchanged.
     assert result["original_image"] == result["manipulated_image"]
+
+
+@pytest.mark.parametrize("group", ["sweep_conditions", "h2h_conditions"])
+def test_every_offered_condition_runs_and_exports(group: str) -> None:
+    html, _ = _parse_index()
+    offered = re.findall(rf'name="{group}" value="([^"]+)"', html)
+    assert "tilt_15" in offered
+    for name in offered:
+        condition = _parse_condition(name, 0)
+        assert condition.name == name
+        assert (condition != ConditionConfig(name)) == (name != "ideal"), f"{name} has no effect"
+    exported = yaml.safe_load(export_experiment_config({"conditions": offered})["yaml"])
+    assert [c["name"] for c in exported["conditions"]] == offered
