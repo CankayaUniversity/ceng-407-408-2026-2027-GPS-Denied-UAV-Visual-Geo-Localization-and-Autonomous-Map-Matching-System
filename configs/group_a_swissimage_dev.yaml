@@ -1,0 +1,54 @@
+# Small trial of the Group A chain on SWISSIMAGE dev data (map 2021/2024, one area).
+# It checks that everything runs. One area is one "flight", so it says nothing about H1 or H2.
+name: group-a-swissimage-dev
+seed: 0
+
+dataset:
+  name: swissimage
+  split: dev
+  area: {id: bern_city, size_m: 1000}
+  resolution_m: 0.25
+  altitude_m: 100.0
+  fov_deg: 70.0
+  num_frames: 8
+  frame_size: 800
+  tile_overlap: 0.5
+
+# Every variant differs from the reference in one factor.
+reference: gem
+variants:
+  gem:
+    id: ours_cascaded
+    options: &ours
+      descriptor: gem
+      local_matcher: superpoint_lightglue
+      dense_matcher: roma
+      calibration_path: null  # accept every pose, so all variants are compared on all frames
+      extractor: {model_name: dinov2_vits14, precision: fp32}
+      pipeline: {retrieval_top_k: 10, stage4_top_k: 3}
+  cls:
+    id: ours_cascaded
+    options:
+      <<: *ours
+      descriptor: cls
+  dense_all:
+    id: ours_cascaded
+    options:
+      <<: *ours
+      mode: dense_all  # H1: no re-ranking, RoMa on all 10 retrieved tiles
+      local_matcher: null
+  wildnav:
+    id: wildnav
+
+conditions:
+  - {name: r250, search_radius_m: 250.0}
+  - {name: r250_heading_30, search_radius_m: 250.0, heading_error_deg: 30.0}
+  - {name: full_map}
+
+analysis:
+  success_threshold_m: 25.0
+  alpha: 0.05
+  tost_margin: 0.05
+  altitude_bins_m: [0.0, 200.0]
+  n_boot: 2000
+  dense_variant: dense_all

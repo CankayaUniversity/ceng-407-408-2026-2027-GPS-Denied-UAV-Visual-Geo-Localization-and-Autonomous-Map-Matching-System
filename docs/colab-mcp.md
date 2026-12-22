@@ -364,6 +364,27 @@ python scripts/colab_run.py --script run_baseline --run-name wildnav_bern \
   calibration fitted on validation regions for final results.
 - The held-out split stays locked unless `--allow-test-split` is passed (final evaluation only).
 
+### 5. Group A Experiment
+
+`configs/group_a_val.yaml` lists the variants, regions, conditions and statistics of issue #55:
+
+```bash
+python scripts/check_dataset.py                                   # regions 07 and 08 must be complete
+python scripts/run_retrieval_ablation.py \
+  --config configs/uav_visloc_retrieval_val.yaml --run-name uav_visloc_retrieval  # fits VLAD on dev
+python scripts/run_group_a.py --config configs/group_a_val.yaml --dry-run
+python scripts/colab_run.py --script run_group_a --config configs/group_a_val.yaml \
+  --with-lightglue --with-loftr --with-roma --with-baselines
+```
+
+- Run the same command again after a disconnect. Finished frames are never repeated.
+- `run_group_a.py --variants gem cls` runs only some variants, and `--analyse-only` analyses finished
+  ones. The analysis is written to `analysis.json` and `analysis.md`.
+- Use one GPU type for all variants, otherwise their times per frame cannot be compared (H1).
+- `configs/group_a_swissimage_dev.yaml` is a small trial that needs no UAV-VisLoc data.
+- Regions 07 and 08 are only two flights. Intervals and tests that rely on differences between flights
+  are weak with so few, and terrain cannot be separated from the flight.
+
 ### 5. Baseline Worker for the Comparison Tab
 
 If the GUI and scene run on your own machine, single heavy methods can run on a Colab GPU instead:

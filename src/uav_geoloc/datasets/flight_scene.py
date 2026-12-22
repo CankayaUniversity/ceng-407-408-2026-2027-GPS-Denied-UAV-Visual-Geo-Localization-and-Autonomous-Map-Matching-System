@@ -20,7 +20,9 @@ def scene_from_flight(flight: FlightSequence, cfg: DatasetConfig) -> DatasetScen
 
     map_image, transform, epsg = load_utm_map(flight.satellite_map_paths)
     metres_per_pixel = abs(transform[0])
-    selected_frames = flight.frames[: cfg.num_frames] if cfg.num_frames > 0 else flight.frames
+    selected_frames = flight.frames[:: cfg.frame_stride]
+    if cfg.num_frames > 0:
+        selected_frames = selected_frames[: cfg.num_frames]
     footprint_m = float(sum(f.footprint_m for f in selected_frames) / len(selected_frames))
     tile_size = round(footprint_m / metres_per_pixel)
     height, width = map_image.shape[:2]
@@ -47,5 +49,9 @@ def scene_from_flight(flight: FlightSequence, cfg: DatasetConfig) -> DatasetScen
         tiles=tiles,
         queries=queries,
         footprint_m=footprint_m,
-        metadata={"region_id": flight.region_id, "frames_missing": flight.frames_missing},
+        metadata={
+            "region_id": flight.region_id,
+            "terrain": flight.terrain,
+            "frames_missing": flight.frames_missing,
+        },
     )

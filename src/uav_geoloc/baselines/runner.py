@@ -69,6 +69,8 @@ def evaluate_baseline(
     if reference is None:
         reference = BaselineMap(scene.map_image, scene.transform, tuple(scene.tiles), scene.epsg)
     records: list[FrameEvaluationRecord] = []
+    region = scene.metadata.get("region_id")
+    flight_id = f"{scene.name}_{scene.split}" + (f"_{region}" if region else "")
     for cond in conditions:
         for index, item in enumerate(iter_perturbed_queries(scene, cond, seed)):
             frame_id = f"{index:05d}"
@@ -96,11 +98,12 @@ def evaluate_baseline(
             )
             record = prediction.to_record(
                 frame_id=frame_id,
-                flight_id=f"{scene.name}_{scene.split}",
+                flight_id=flight_id,
                 truth_x=item.truth.x,
                 truth_y=item.truth.y,
                 truth_heading_deg=item.truth.heading_deg,
                 truth_altitude_m=item.truth.altitude_m,
+                terrain=scene.metadata.get("terrain"),
                 condition=cond.name,
                 search_radius_m=cond.search_radius_m,
             )

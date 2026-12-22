@@ -904,7 +904,7 @@ class Head2HeadService:
         del config["retrieval"]
         notes: list[str] = []
         if params.get("region_id"):
-            notes.append("Batch runs use the first region of the split, not the selected region.")
+            config["dataset"]["region_id"] = str(params["region_id"])
         ids = (str(params.get("method_a") or OURS_SPEC.id), str(method_b))
         configs, commands, runs = [], [], []
         for baseline_id in ids:

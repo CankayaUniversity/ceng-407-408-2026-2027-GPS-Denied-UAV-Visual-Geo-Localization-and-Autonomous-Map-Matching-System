@@ -38,5 +38,14 @@ class UAVVisLocDatasetAdapter:
         regions = dataset.list_regions(cfg.split, allow_test=allow_test)
         if not regions:
             raise ValueError(f"No UAV-VisLoc regions found for split {cfg.split!r}")
+        region = regions[0]
+        if cfg.region_id is not None:
+            by_id = {r.region_id: r for r in regions}
+            if cfg.region_id not in by_id:
+                raise ValueError(
+                    f"UAV-VisLoc region {cfg.region_id!r} is not in split {cfg.split!r}; "
+                    f"available: {', '.join(by_id)}"
+                )
+            region = by_id[cfg.region_id]
 
-        return scene_from_flight(dataset.load_flight(regions[0], allow_test=allow_test), cfg)
+        return scene_from_flight(dataset.load_flight(region, allow_test=allow_test), cfg)

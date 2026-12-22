@@ -1,0 +1,76 @@
+# Group A experiment (issue #55) on the UAV-VisLoc validation regions.
+# Metrics, tests and thresholds were fixed before any result was looked at. The test split is refused.
+# Run with scripts/run_group_a.py, see docs/colab-mcp.md. Needs a GPU and complete regions
+# (scripts/check_dataset.py).
+name: group-a-val
+seed: 0
+
+dataset:
+  name: uav_visloc
+  split: val
+  map_path: configs/uav_visloc_splits.yaml
+  frame_size: 800
+  tile_overlap: 0.5
+  num_frames: 0  # all frames that the stride leaves
+
+# Region 08 has about 34 times as many frames as region 07.
+regions:
+  "07": {frame_stride: 1}
+  "08": {frame_stride: 5}
+
+# Every variant differs from the reference in one factor.
+reference: gem
+variants:
+  gem:
+    id: ours_cascaded
+    options: &ours
+      descriptor: gem
+      local_matcher: superpoint_lightglue
+      dense_matcher: roma
+      calibration_path: null  # accept every pose, so all variants are compared on all frames
+      extractor: {model_name: dinov2_vits14, precision: fp32}
+      pipeline: {retrieval_top_k: 10, stage4_top_k: 3}
+  cls:
+    id: ours_cascaded
+    options:
+      <<: *ours
+      descriptor: cls
+  vlad:
+    id: ours_cascaded
+    options:
+      <<: *ours
+      descriptor: vlad
+      # Fitted on dev: scripts/run_retrieval_ablation.py --run-name uav_visloc_retrieval
+      extractor:
+        model_name: dinov2_vits14
+        precision: fp32
+        vlad: ${artifacts}/uav_visloc_retrieval/vlad_pca_256.npz
+  loftr:
+    id: ours_cascaded
+    options:
+      <<: *ours
+      local_matcher: loftr
+  dense_all:
+    id: ours_cascaded
+    options:
+      <<: *ours
+      mode: dense_all  # H1: no re-ranking, RoMa on all 10 retrieved tiles
+      local_matcher: null
+  wildnav:
+    id: wildnav
+
+conditions:
+  - {name: r250, search_radius_m: 250.0}
+  - {name: r250_heading_10, search_radius_m: 250.0, heading_error_deg: 10.0}
+  - {name: r250_heading_30, search_radius_m: 250.0, heading_error_deg: 30.0}
+  - {name: r100, search_radius_m: 100.0}
+  - {name: r500, search_radius_m: 500.0}
+  - {name: full_map}
+
+analysis:
+  success_threshold_m: 25.0
+  alpha: 0.05
+  tost_margin: 0.05
+  altitude_bins_m: [0.0, 200.0, 400.0, 600.0, 1000.0]
+  n_boot: 2000
+  dense_variant: dense_all
