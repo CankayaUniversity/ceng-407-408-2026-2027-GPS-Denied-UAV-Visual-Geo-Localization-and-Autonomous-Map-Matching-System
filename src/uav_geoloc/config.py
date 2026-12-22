@@ -157,6 +157,8 @@ class DatasetConfig:
     tile_overlap: float = 0.5
     area: AreaConfig | None = None
     allow_missing_frames: bool = False  # use flights whose images are not all present
+    region_id: str | None = None  # default: first region of the split
+    frame_stride: int = 1  # take every n-th frame of a flight
 
 
 @dataclass(frozen=True)
@@ -211,6 +213,10 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
     if not isinstance(allow_missing, bool):
         raise ValueError(f"dataset.allow_missing_frames must be true or false: {allow_missing!r}")
 
+    frame_stride = int(ds_raw.get("frame_stride", 1))
+    if frame_stride < 1:
+        raise ValueError(f"dataset.frame_stride must be at least 1, got {frame_stride}")
+
     dataset = DatasetConfig(
         name=str(ds_raw["name"]),
         split=split,
@@ -224,6 +230,8 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
         tile_overlap=float(ds_raw.get("tile_overlap", 0.5)),
         area=parse_area(ds_raw.get("area")),
         allow_missing_frames=allow_missing,
+        region_id=str(ds_raw["region_id"]) if ds_raw.get("region_id") is not None else None,
+        frame_stride=frame_stride,
     )
 
     ret_raw = raw.get("retrieval", {})

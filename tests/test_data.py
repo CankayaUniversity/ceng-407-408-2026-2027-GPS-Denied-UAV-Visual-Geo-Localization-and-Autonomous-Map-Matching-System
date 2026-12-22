@@ -458,7 +458,11 @@ def test_partial_flight_is_recorded_in_the_scene(tmp_path: Path) -> None:
     )
     scene = load_dataset(allowed, data_dir=data_dir, seed=0)
     assert len(scene.queries) == 2
-    assert scene.metadata == {"region_id": "01", "frames_missing": 1}
+    assert scene.metadata == {
+        "region_id": "01",
+        "terrain": "agricultural",
+        "frames_missing": 1,
+    }
     (data_dir / manifest.regions[0].satellite_maps[0]).unlink()
     with pytest.raises(FileNotFoundError, match="satellite map not found"):
         load_dataset(allowed, data_dir=data_dir, seed=0)
@@ -534,3 +538,19 @@ def test_flight_with_a_map_in_parts(tmp_path: Path) -> None:
     assert not check_region(data_dir, split).map_present
     with pytest.raises(FileNotFoundError, match=r"part1\.tif"):
         load_dataset(cfg, data_dir=data_dir, seed=0)
+
+
+def test_region_and_frame_stride_can_be_chosen(tmp_path: Path) -> None:
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    path = _write_manifest(tmp_path / "manifest.yaml", manifest)
+    cfg = DatasetConfig(name="uav_visloc", map_path=str(path), num_frames=0)
+    first = load_dataset(cfg, data_dir=data_dir, seed=0)
+    assert first.metadata["region_id"] == "01"
+    chosen = load_dataset(replace(cfg, region_id="01", frame_stride=2), data_dir=data_dir, seed=0)
+    assert [(q.x, q.y) for q in chosen.queries] == [(q.x, q.y) for q in first.queries[::2]]
+    # A region of another split is refused, also when that is the test split.
+    others = [r.region_id for r in manifest.regions if r.split != "dev"]
+    assert others
+    for region_id in others:
+        with pytest.raises(ValueError, match="is not in split 'dev'"):
+            load_dataset(replace(cfg, region_id=region_id), data_dir=data_dir, seed=0)

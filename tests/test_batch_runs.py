@@ -366,6 +366,36 @@ def test_ours_rejects_wrong_options(changes: dict[str, Any], message: str) -> No
         default_registry().create("ours_cascaded", **{**OPTIONS, **changes})
 
 
+def test_dense_all_matches_every_retrieved_tile(
+    fake_models: list[int], reference: BaselineMap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    match = FakeDense.match
+
+    def counted(self: FakeDense, query: np.ndarray, tile: np.ndarray) -> DenseMatchResult:
+        calls.append(1)
+        return match(self, query, tile)
+
+    monkeypatch.setattr(FakeDense, "match", counted)
+    options = {**OPTIONS, "pipeline": {"retrieval_top_k": 4, "stage4_top_k": 1}}
+    default_registry().create("ours_cascaded", **options).localize(_tile_query(reference, 4))
+    assert len(calls) == 1
+    calls.clear()
+    dense = default_registry().create(
+        "ours_cascaded", **{**options, "mode": "dense_all", "local_matcher": None}
+    )
+    prediction = dense.localize(_tile_query(reference, 4))
+    assert len(calls) == 4
+    assert prediction.baseline_id == dense.spec.id == "ours_dense_all"
+    for wrong, message in (
+        ({"mode": "dense_all"}, "must be null"),
+        ({"mode": "fast"}, "mode must be"),
+        ({"local_matcher": None}, "local_matcher must be one of"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            default_registry().create("ours_cascaded", **{**options, **wrong})
+
+
 def test_ours_never_guesses_what_is_compared(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"needs options.*calibration_path.*local_matcher"):
         default_registry().create("ours_cascaded")

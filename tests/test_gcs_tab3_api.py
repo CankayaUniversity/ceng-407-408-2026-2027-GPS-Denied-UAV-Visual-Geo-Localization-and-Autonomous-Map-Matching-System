@@ -616,7 +616,7 @@ def test_export_uses_real_models_and_lists_open_points(
     assert exported["commands"][0].endswith("--with-lightglue --with-roma")
     assert exported["commands"][1].endswith("--with-baselines")
     assert any("UAV_GEOLOC_SUPERGLUE_DIR" in n for n in exported["notes"])
-    assert any("first region" in n for n in exported["notes"])
+    assert yaml.safe_load(ours["yaml"])["dataset"]["region_id"] == "03"
     path = tmp_path / "wildnav.yaml"
     path.write_text(wildnav["yaml"], encoding="utf-8")
     cfg = load_experiment_config(path)

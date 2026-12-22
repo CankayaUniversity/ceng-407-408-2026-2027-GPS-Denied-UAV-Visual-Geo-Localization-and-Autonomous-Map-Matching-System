@@ -25,7 +25,7 @@ PRESERVED_COLAB_PACKAGES: frozenset[str] = frozenset(
     {"torch", "torchvision", "torchaudio", "numpy"}
 )
 
-RUN_SCRIPTS: tuple[str, ...] = ("run_experiment", "run_baseline")
+RUN_SCRIPTS: tuple[str, ...] = ("run_experiment", "run_baseline", "run_group_a")
 
 # Optional packages. Installed together with pins of the preserved packages, so pip either keeps
 # Colab's CUDA PyTorch or fails, and never replaces it.
@@ -345,7 +345,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--script",
         choices=RUN_SCRIPTS,
         default="run_experiment",
-        help="run_experiment measures retrieval; run_baseline runs any method end to end",
+        help="run_experiment measures retrieval; run_baseline runs any method end to end; "
+        "run_group_a runs and analyses the Group A experiment",
     )
     parser.add_argument(
         "--allow-test-split",
