@@ -13,6 +13,7 @@ from uav_geoloc.baselines import (
     BaselineQuery,
     BaselineRegistry,
     BaselineSpec,
+    base,
     default_registry,
 )
 from uav_geoloc.baselines.classical import ClassicalConfig
@@ -41,7 +42,14 @@ LITERATURE_IDS = {
     "game4loc",
     "gim_dkm",
 }
-LOCAL_IDS = {"ours_cascaded", "classical_sift", "classical_orb", "anyloc_vlad", "stub_baseline"}
+LOCAL_IDS = {
+    "ours_cascaded",
+    "classical_sift",
+    "classical_orb",
+    "wildnav_sift",
+    "anyloc_vlad",
+    "stub_baseline",
+}
 
 
 @pytest.fixture(scope="module")
@@ -60,13 +68,13 @@ def _query(
     **telemetry: object,
 ) -> BaselineQuery:
     image = render_frame(reference.image, RES, x - E0, y - N0, true_heading, 2 * TRUE_ALT, size=200)
-    base = BaselineQuery(image, true_heading, TRUE_ALT, FOV, reference)
-    return replace(base, **telemetry)  # type: ignore[arg-type]
+    query = BaselineQuery(image, true_heading, TRUE_ALT, FOV, reference)
+    return replace(query, **telemetry)  # type: ignore[arg-type]
 
 
 def _spec(**changes: object) -> BaselineSpec:
-    base = BaselineSpec("x_method", "X", "Someone, 2024", "classical", "local")
-    return replace(base, **changes)  # type: ignore[arg-type]
+    spec = BaselineSpec("x_method", "X", "Someone, 2024", "classical", "local")
+    return replace(spec, **changes)  # type: ignore[arg-type]
 
 
 # ---------- contract ----------
@@ -143,8 +151,13 @@ def test_predictions_feed_the_evaluation_module() -> None:
 # ---------- registry ----------
 
 
-def test_default_catalog_is_complete_and_grouped() -> None:
+def test_default_catalog_is_complete_and_grouped(monkeypatch: pytest.MonkeyPatch) -> None:
     registry = default_registry()
+    # WildNav has an adapter; treat its learned matcher as not installed on any machine.
+    real_find_spec = base.find_spec
+    monkeypatch.setattr(
+        base, "find_spec", lambda name: None if name == "lightglue" else real_find_spec(name)
+    )
     assert {s.id for s in registry.specs()} == LITERATURE_IDS | LOCAL_IDS
     assert {i for i in LITERATURE_IDS if registry.readiness(i) == "colab_only"} == LITERATURE_IDS
     assert {i for i in LOCAL_IDS if registry.readiness(i) == "local_ready"} == LOCAL_IDS
@@ -152,7 +165,7 @@ def test_default_catalog_is_complete_and_grouped() -> None:
     assert set(groups) == {"coarse_to_fine", "direct_heatmap", "retrieval_only", "classical"}
     assert sum(len(g) for g in groups.values()) == len(registry.specs())
     with pytest.raises(RuntimeError, match="no adapter yet"):
-        registry.create("wildnav")
+        registry.create("glvl")
     with pytest.raises(KeyError, match="Unknown baseline"):
         registry.get("nope")
 
