@@ -156,6 +156,7 @@ class DatasetConfig:
     frame_size: int = 224
     tile_overlap: float = 0.5
     area: AreaConfig | None = None
+    allow_missing_frames: bool = False  # use flights whose images are not all present
 
 
 @dataclass(frozen=True)
@@ -206,6 +207,10 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
     if split not in VALID_SPLITS:
         raise ValueError(f"dataset.split must be one of {VALID_SPLITS}, got {split!r}")
 
+    allow_missing = ds_raw.get("allow_missing_frames", False)
+    if not isinstance(allow_missing, bool):
+        raise ValueError(f"dataset.allow_missing_frames must be true or false: {allow_missing!r}")
+
     dataset = DatasetConfig(
         name=str(ds_raw["name"]),
         split=split,
@@ -218,6 +223,7 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
         frame_size=int(ds_raw.get("frame_size", 224)),
         tile_overlap=float(ds_raw.get("tile_overlap", 0.5)),
         area=parse_area(ds_raw.get("area")),
+        allow_missing_frames=allow_missing,
     )
 
     ret_raw = raw.get("retrieval", {})

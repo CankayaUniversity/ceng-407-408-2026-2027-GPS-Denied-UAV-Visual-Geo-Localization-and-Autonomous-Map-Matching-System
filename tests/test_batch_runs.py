@@ -3,6 +3,7 @@
 import json
 import subprocess
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -139,6 +140,30 @@ def test_resume_needs_a_known_code_version(
     run(RandomBaseline())
     with pytest.raises(ValueError, match="code version is unknown"):
         run(RandomBaseline())
+
+
+def test_resume_is_refused_if_the_frames_changed(
+    run: Callable[..., dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        run(RandomBaseline(2))
+    load = runner.load_dataset
+
+    def more_frames(*args: Any, **kwargs: Any) -> Any:
+        scene = load(*args, **kwargs)
+        return replace(scene, queries=scene.queries[1:] + scene.queries[:1])
+
+    monkeypatch.setattr(runner, "load_dataset", more_frames)
+    with pytest.raises(ValueError, match="dataset has changed"):
+        run(RandomBaseline())
+
+
+def test_run_that_failed_before_its_first_frame_can_be_changed(
+    run: Callable[..., dict[str, Any]],
+) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        run(RandomBaseline(0))
+    assert run(RandomBaseline(), seed=1)["seed"] == 1
 
 
 def test_environments_are_recorded_per_frame(

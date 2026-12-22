@@ -73,7 +73,13 @@ def evaluate_baseline(
         for index, item in enumerate(iter_perturbed_queries(scene, cond, seed)):
             frame_id = f"{index:05d}"
             if finished is not None and (cond.name, frame_id) in finished:
-                records.append(finished[cond.name, frame_id])
+                done = finished[cond.name, frame_id]
+                if (done.truth_x, done.truth_y) != (item.truth.x, item.truth.y):
+                    raise ValueError(
+                        f"Finished frame {frame_id} is no longer the same frame: the dataset has "
+                        "changed since the run started. Use another --run-name."
+                    )
+                records.append(done)
                 continue
             seed_torch(seed, index)
             prediction = adapter.localize(
@@ -158,9 +164,12 @@ class RunProgress:
         return self.out_dir / "records.jsonl"
 
     def open(self, identity: dict[str, Any]) -> list[dict[str, Any]]:
-        """Start a run, or return the finished lines if ``identity`` matches the saved run."""
+        """Start a run, or return its finished lines if ``identity`` matches the saved run.
+
+        A run that failed before its first frame, e.g. on missing data, starts anew.
+        """
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        if not self.state_path.is_file():
+        if not self.state_path.is_file() or not self._finished_lines():
             self.records_path.unlink(missing_ok=True)
             _write_text_atomic(self.state_path, json.dumps(identity, indent=2))
             return []

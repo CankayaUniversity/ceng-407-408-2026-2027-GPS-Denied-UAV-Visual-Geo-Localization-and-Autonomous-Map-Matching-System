@@ -165,6 +165,17 @@ UAV_GEOLOC_COLAB_TOKEN=<your-private-token>
 The shared folder should follow the layout above. Common variants such as `UAV-VisLoc/1/` are
 normalized to `uav_visloc/01/`, and anything unrecognized is skipped and listed.
 
+**Check that UAV-VisLoc is complete.** Uploads of thousands of images often stop halfway:
+
+```bash
+python scripts/check_dataset.py            # frames and maps missing per dev and val region
+```
+
+Batch runs refuse a region with missing frames. To use a partial flight on purpose, set
+`dataset.allow_missing_frames: true` in the config. `results.json` then records the number of missing
+frames in `scene.frames_missing`. Do not report such results as results on the full dataset. The GUI
+always shows the frames that exist.
+
 **Download to a local machine.** The downloader (`gdown`) is optional and not a project
 dependency, so add it for the one command. Preview with `--dry-run` first:
 

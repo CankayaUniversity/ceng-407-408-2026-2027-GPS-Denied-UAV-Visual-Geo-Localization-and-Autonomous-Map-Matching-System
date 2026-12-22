@@ -33,6 +33,7 @@ class UAVVisLocDatasetAdapter:
             data_dir=data_dir,
             manifest_path=manifest_path,
             verify_files=True,
+            allow_missing_frames=cfg.allow_missing_frames,
         )
         regions = dataset.list_regions(cfg.split, allow_test=allow_test)
         if not regions:

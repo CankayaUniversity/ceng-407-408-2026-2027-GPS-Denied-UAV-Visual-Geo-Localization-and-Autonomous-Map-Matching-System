@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import math
+import os
 import warnings
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -262,6 +263,7 @@ class FlightSequence:
     epsg: int
     frames: tuple[FlightFrame, ...]
     satellite_map_path: Path
+    frames_missing: int = 0  # listed in the metadata, but without an image
 
     def __post_init__(self) -> None:
         if not self.frames:
@@ -547,6 +549,52 @@ def parse_uav_visloc_csv(
     return frames
 
 
+class IncompleteRegionError(FileNotFoundError):
+    """Raised when frame images of a region are missing and that was not allowed."""
+
+
+@dataclass(frozen=True)
+class RegionCheck:
+    """Which files of a region are present. ``frames_listed`` is ``None`` without a CSV."""
+
+    region_id: str
+    split: str
+    frames_listed: int | None
+    missing: tuple[str, ...]
+    map_present: bool
+
+    @property
+    def frames_found(self) -> int:
+        return (self.frames_listed or 0) - len(self.missing)
+
+    @property
+    def complete(self) -> bool:
+        return bool(self.frames_listed) and not self.missing and self.map_present
+
+
+def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
+    """Compare a region's CSV with its files. No image is opened, and folders are listed once."""
+    csv_path = data_dir / region.metadata_csv
+    names: list[str] | None = None
+    if csv_path.is_file():
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            rows = [
+                {k.strip(): (v or "") for k, v in row.items() if k is not None}
+                for row in csv.DictReader(handle)
+            ]
+        found = (_first_present(row, ("filename", "image", "image_name")) for row in rows)
+        names = [name for name in found if name is not None]
+    frame_dir = data_dir / region.flight_dir
+    present = set(os.listdir(frame_dir)) if frame_dir.is_dir() else set()
+    return RegionCheck(
+        region_id=region.region_id,
+        split=region.split,
+        frames_listed=len(names) if names is not None else None,
+        missing=tuple(name for name in names or () if name not in present),
+        map_present=(data_dir / region.satellite_map).is_file(),
+    )
+
+
 class FlightDataset(Protocol):
     """Common interface for sequential flight datasets (UAV-VisLoc, SatLoc, etc.)."""
 
@@ -573,7 +621,9 @@ class UAVVisLocDataset:
         manifest: SplitManifest,
         *,
         verify_files: bool = True,
+        allow_missing_frames: bool = False,
     ) -> None:
+        self._allow_missing_frames = allow_missing_frames
         self._data_dir = Path(data_dir)
         self._manifest = manifest
         self._verify_files = verify_files
@@ -585,12 +635,14 @@ class UAVVisLocDataset:
         manifest_path: Path,
         *,
         verify_files: bool = True,
+        allow_missing_frames: bool = False,
     ) -> UAVVisLocDataset:
         """Create a loader from a YAML split manifest on disk."""
         return cls(
             data_dir=data_dir,
             manifest=load_split_manifest(manifest_path),
             verify_files=verify_files,
+            allow_missing_frames=allow_missing_frames,
         )
 
     @property
@@ -612,16 +664,29 @@ class UAVVisLocDataset:
         return self._manifest.regions_for_split(split, allow_test=allow_test)
 
     def load_flight(self, region: RegionSplit, *, allow_test: bool = False) -> FlightSequence:
-        """Load one region's sequential flight metadata and validate ordering."""
+        """Load one region's sequential flight metadata and validate ordering.
+
+        If files are verified, missing images are an error, or with ``allow_missing_frames``
+        their frames are left out.
+        """
         _check_split_access(region.split, allow_test=allow_test)
         csv_path = self._data_dir / region.metadata_csv
         satellite_path = self._data_dir / region.satellite_map
-        frames = parse_uav_visloc_csv(
-            csv_path,
-            region,
-            self._data_dir,
-            verify_files=self._verify_files,
-        )
+        missing: tuple[str, ...] = ()
+        if self._verify_files:
+            check = check_region(self._data_dir, region)
+            missing = check.missing
+            # With no image at all, the path is probably wrong, so that is never accepted.
+            if missing and (check.frames_found == 0 or not self._allow_missing_frames):
+                raise IncompleteRegionError(
+                    f"UAV-VisLoc region {region.region_id} is incomplete: {len(missing)} of "
+                    f"{check.frames_listed} frame images not found in "
+                    f"{self._data_dir / region.flight_dir}. Complete the data (see "
+                    "scripts/check_dataset.py) or set dataset.allow_missing_frames in the config."
+                )
+        frames = parse_uav_visloc_csv(csv_path, region, self._data_dir, verify_files=False)
+        absent = {self._data_dir / region.flight_dir / name for name in missing}
+        frames = [f for f in frames if f.image_path not in absent]
         return FlightSequence(
             flight_id=frames[0].flight_id,
             region_id=region.region_id,
@@ -630,6 +695,7 @@ class UAVVisLocDataset:
             epsg=frames[0].epsg,
             frames=tuple(frames),
             satellite_map_path=satellite_path,
+            frames_missing=len(missing),
         )
 
     def iter_flights(
@@ -672,11 +738,14 @@ __all__ = [
     "FlightFrame",
     "FlightSequence",
     "GeoBounds",
+    "IncompleteRegionError",
+    "RegionCheck",
     "RegionSplit",
     "SplitManifest",
     "SplitOverlapError",
     "TestSplitAccessError",
     "UAVVisLocDataset",
+    "check_region",
     "latlon_to_utm",
     "load_split_manifest",
     "normalize_heading_deg",
