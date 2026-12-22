@@ -58,6 +58,7 @@ _PRESET_CONDITIONS: dict[str, dict[str, Any]] = {
     "ideal": {"name": "ideal"},
     "heading_10": {"name": "heading_10", "heading_error_deg": 10.0},
     "heading_30": {"name": "heading_30", "heading_error_deg": 30.0},
+    "tilt_15": {"name": "tilt_15", "pitch_deg": 15.0},
     "noise_10": {"name": "noise_10", "noise_sigma": 10.0},
     "low_light": {"name": "low_light", "brightness_gain": 0.6},
     "defocus_1": {"name": "defocus_1", "defocus_blur_sigma": 1.0},
