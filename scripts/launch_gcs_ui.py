@@ -66,6 +66,11 @@ def main() -> None:
         action="store_true",
         help="Explicitly unlock held-out test split loading (off by default)",
     )
+    parser.add_argument(
+        "--require-token",
+        action="store_true",
+        help="Refuse requests without the bearer token from UAV_GEOLOC_COLAB_TOKEN",
+    )
     parser.add_argument("--host", default="127.0.0.1", help="Host interface to bind")
     parser.add_argument("--port", type=int, default=8000, help="Port to listen on")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open the browser")
@@ -75,6 +80,7 @@ def main() -> None:
     paths = resolve_paths(env_file=args.env_file)
     colab_url = args.colab_url or os.environ.get("UAV_GEOLOC_COLAB_BACKEND_URL")
     colab_token = os.environ.get("UAV_GEOLOC_COLAB_TOKEN")
+    auth_token = (colab_token or "") if args.require_token else None
 
     backend: ExecutionBackend
     if colab_url:
@@ -84,7 +90,9 @@ def main() -> None:
             token=colab_token,
             timeout_s=args.colab_timeout,
         )
-        server = create_gcs_server(None, host=args.host, port=args.port, backend=backend)
+        server = create_gcs_server(
+            None, host=args.host, port=args.port, backend=backend, auth_token=auth_token
+        )
         summary = f"mode=remote_colab, remote={colab_url}"
     else:
         default_map = paths.data_dir / "ornek_harita.tif"
@@ -128,7 +136,9 @@ def main() -> None:
             cache_dir=paths.cache_dir,
         )
         backend = LocalBackend(engine, registry=registry, allow_test=args.allow_test)
-        server = create_gcs_server(engine, host=args.host, port=args.port, backend=backend)
+        server = create_gcs_server(
+            engine, host=args.host, port=args.port, backend=backend, auth_token=auth_token
+        )
         summary = f"{engine.map_metadata.num_tiles} tiles, model={engine.model_name}"
 
     url = f"http://{args.host}:{args.port}"

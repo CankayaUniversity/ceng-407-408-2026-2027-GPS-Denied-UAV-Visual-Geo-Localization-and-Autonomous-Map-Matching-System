@@ -22,6 +22,7 @@ from uav_geoloc.gcs_ui.jobs import (
     compare_runs,
     export_experiment_config,
 )
+from uav_geoloc.http_auth import is_authorized, validate_token
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 _DEFAULT_JOB_MANAGER = SweepJobManager()
@@ -130,6 +131,11 @@ def dispatch_request(
                 return _json_response(active_backend.load_scene(parsed))
             if path == "/api/export-config":
                 return _json_response(export_experiment_config(parsed))
+            if path in ("/api/sweep", "/api/compare") and isinstance(
+                active_backend, RemoteHTTPBackend
+            ):
+                accepted = HTTPStatus.ACCEPTED if path == "/api/sweep" else HTTPStatus.OK
+                return _json_response(active_backend.forward(verb, path, parsed), status=accepted)
             if path == "/api/sweep":
                 if active_engine is None:
                     raise ValueError("Batch sweep requires a local scene engine")
@@ -226,7 +232,9 @@ class GCSHTTPServer(ThreadingHTTPServer):
         *,
         backend: ExecutionBackend | None = None,
         job_manager: SweepJobManager | None = None,
+        auth_token: str | None = None,
     ) -> None:
+        self.auth_token = validate_token(auth_token) if auth_token is not None else None
         if engine is None and backend is None:
             raise ValueError("Provide either engine or backend")
         self.backend: ExecutionBackend = (
@@ -259,7 +267,18 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
         if isinstance(self.server.backend, LocalBackend):
             self.server.engine = self.server.backend.engine
 
+    def _refuse_unauthorized(self) -> bool:
+        """Answer 401 without reading the body if a token is required and not given."""
+        token = self.server.auth_token
+        if token is None or is_authorized(self.headers.get("Authorization"), token):
+            return False
+        self.close_connection = True
+        self._write(*_json_response({"error": "Missing or wrong bearer token"}, status=401))
+        return True
+
     def do_GET(self) -> None:
+        if self._refuse_unauthorized():
+            return
         status, ctype, body = dispatch_request(
             self.server.engine,
             "GET",
@@ -272,6 +291,8 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
         self._write(status, ctype, body)
 
     def do_POST(self) -> None:
+        if self._refuse_unauthorized():
+            return
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length > 0 else b"{}"
         status, ctype, body = dispatch_request(
@@ -295,6 +316,16 @@ def create_gcs_server(
     port: int = 8000,
     backend: ExecutionBackend | None = None,
     job_manager: SweepJobManager | None = None,
+    auth_token: str | None = None,
 ) -> GCSHTTPServer:
-    """Create a bound ``GCSHTTPServer`` ready to ``serve_forever()``."""
-    return GCSHTTPServer((host, port), engine=engine, backend=backend, job_manager=job_manager)
+    """Create a bound ``GCSHTTPServer`` ready to ``serve_forever()``.
+
+    With ``auth_token``, every request needs it as a bearer token.
+    """
+    return GCSHTTPServer(
+        (host, port),
+        engine=engine,
+        backend=backend,
+        job_manager=job_manager,
+        auth_token=auth_token,
+    )
