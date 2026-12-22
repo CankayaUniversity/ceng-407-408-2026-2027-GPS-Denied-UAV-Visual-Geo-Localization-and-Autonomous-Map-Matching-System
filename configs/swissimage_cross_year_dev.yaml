@@ -1,0 +1,36 @@
+# Map from one survey year, query frames from a later one. Harder and more realistic than
+# configs/swissimage_dev.yaml, where frames are cut from the map itself. Areas are pulled on
+# first use (about 40 MB per km2 and year) and then reused from UAV_GEOLOC_DATA_DIR.
+name: swissimage-cross-year-dev
+seed: 0
+
+dataset:
+  name: swissimage
+  split: dev
+  area:
+    id: bern_city  # see configs/swissimage_areas.yaml; or give lat, lon, size_m and years
+  resolution_m: 0.25
+  altitude_m: 100.0
+  fov_deg: 70.0
+  num_frames: 100
+  frame_size: 800
+  tile_overlap: 0.5
+
+retrieval:
+  model_name: dinov2_vits14
+  image_size: 224
+  batch_size: 16
+  descriptors: [cls, gem]
+
+conditions:
+  - name: ideal
+  - name: heading_10
+    heading_error_deg: 10.0
+  - name: heading_30
+    heading_error_deg: 30.0
+  - name: ideal_R500m
+    search_radius_m: 500.0
+  - name: ideal_R250m
+    search_radius_m: 250.0
+  - name: ideal_R100m
+    search_radius_m: 100.0

@@ -23,6 +23,7 @@ from uav_geoloc.config import (
     ExperimentConfig,
     RetrievalConfig,
     config_to_dict,
+    parse_area,
 )
 from uav_geoloc.datasets.swissimage import render_georeferenced_frame
 from uav_geoloc.evaluation import (
@@ -166,7 +167,7 @@ def _sweep_samples(
         north = e * float(rng.uniform(min_row, max_row)) + f
         heading = float(rng.uniform(0.0, 360.0))
         image = render_georeferenced_frame(
-            engine.map_image, engine.transform, east, north, heading, engine.footprint_m, size=224
+            engine.query_image, engine.transform, east, north, heading, engine.footprint_m, size=224
         )
         samples.append(
             QuerySample(image, east, north, heading, engine.altitude_m, engine.footprint_m)
@@ -861,6 +862,7 @@ def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
         num_frames = int(ds_raw.get("num_frames", 40))
         frame_size = int(ds_raw.get("frame_size", 224))
         tile_overlap = float(ds_raw.get("tile_overlap", 0.5))
+        area = parse_area(ds_raw.get("area"))
     else:
         ds_name = str(ds_raw or params.get("source") or "synthetic")
         split = str(params.get("split", "dev"))
@@ -872,6 +874,7 @@ def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
         num_frames = int(params.get("num_frames", 40))
         frame_size = int(params.get("frame_size", 224))
         tile_overlap = float(params.get("tile_overlap", 0.5))
+        area = parse_area(params.get("area"))
 
     if split not in VALID_SPLITS:
         raise ValueError(f"dataset.split must be one of {VALID_SPLITS}, got {split!r}")
@@ -887,6 +890,7 @@ def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
         num_frames=num_frames,
         frame_size=frame_size,
         tile_overlap=tile_overlap,
+        area=area,
     )
 
     # Retrieval section.

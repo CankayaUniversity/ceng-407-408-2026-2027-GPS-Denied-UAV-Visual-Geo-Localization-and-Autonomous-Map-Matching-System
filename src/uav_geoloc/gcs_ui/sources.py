@@ -11,7 +11,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from uav_geoloc.config import parse_area
 from uav_geoloc.data import FlightFrame, RegionSplit, TestSplitAccessError, UAVVisLocDataset
+from uav_geoloc.datasets.swissimage_fetch import (
+    fetch_map_and_queries,
+    load_areas,
+    resolve_area,
+)
 from uav_geoloc.datasets.uav_visloc import DEFAULT_MANIFEST_PATH
 from uav_geoloc.gcs_ui.engine import (
     ExtractorFn,
@@ -94,6 +100,7 @@ def _load_geotiff_scene(
     altitude_m: float,
     fov_deg: float,
     frames: Sequence[FlightFrame] = (),
+    query_map_path: Path | None = None,
 ) -> GCSSceneEngine:
     """Load a map, reusing cached DINOv2 tile features when a cache directory is set."""
     tile_overlap = float(request.params.get("tile_overlap", 0.5))
@@ -123,6 +130,7 @@ def _load_geotiff_scene(
         source_id=source_id,
         feature_cache=feature_cache,
         frames=frames,
+        query_map_path=query_map_path,
     )
 
 
@@ -201,11 +209,25 @@ class SyntheticSource:
 
 
 class SwissImageSource:
-    """SWISSIMAGE or another local orthophoto."""
+    """SWISSIMAGE pulled by position, or a local orthophoto."""
 
     source_id = "swissimage"
 
     def probe(self, ctx: SourceContext) -> dict[str, Any]:
+        areas = [
+            {
+                "id": a.area_id,
+                "split": a.split,
+                "terrain": a.terrain,
+                "map_year": a.map_year,
+                "query_year": a.query_year,
+            }
+            for a in load_areas()
+            if a.split in DEFAULT_ALLOWED_SPLITS
+        ]
+        return {**self._probe_files(ctx), "areas": areas}
+
+    def _probe_files(self, ctx: SourceContext) -> dict[str, Any]:
         default_map = ctx.data_dir / "ornek_harita.tif"
         default_features = ctx.data_dir / "karolar.npz"
         candidates = _discover_geotiffs(ctx.data_dir)
@@ -253,7 +275,23 @@ class SwissImageSource:
         }
 
     def load(self, ctx: SourceContext, request: SceneRequest) -> GCSSceneEngine:
-        raw_map_path = request.params.get("map_path")
+        params = request.params
+        wanted = parse_area(params.get("area"))
+        if wanted is not None:
+            area = resolve_area(wanted, request.split, allow_test=request.allow_test)
+            fetched = fetch_map_and_queries(
+                area, float(params.get("resolution_m", 0.25)), ctx.data_dir
+            )
+            return _load_geotiff_scene(
+                ctx,
+                request,
+                self.source_id,
+                fetched.map_path,
+                altitude_m=float(params.get("altitude_m", 100.0)),
+                fov_deg=float(params.get("fov_deg", 70.0)),
+                query_map_path=fetched.query_path,
+            )
+        raw_map_path = params.get("map_path")
         if not raw_map_path:
             default_map = ctx.data_dir / "ornek_harita.tif"
             candidates = _discover_geotiffs(ctx.data_dir)

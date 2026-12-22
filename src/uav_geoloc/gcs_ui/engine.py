@@ -441,6 +441,7 @@ class GCSSceneEngine:
         source_id: str = "synthetic",
         retriever: TileRetriever | None = None,
         frames: Sequence[FlightFrame] = (),
+        query_image: np.ndarray | None = None,
     ) -> None:
         if not tiles:
             raise ValueError("tiles must be non-empty")
@@ -466,6 +467,10 @@ class GCSSceneEngine:
         self.artifacts_dir = artifacts_dir
         self._query_counter = 0
         self.frames = tuple(frames)
+        # Imagery that query frames are rendered from: the map itself, or another survey of it.
+        self.query_image = self.map_image if query_image is None else query_image
+        if self.query_image.shape != self.map_image.shape:
+            raise ValueError("Query imagery and map must share one pixel grid")
         wrong = {f.epsg for f in self.frames} - {epsg}
         if wrong:
             raise ValueError(f"Frames are in EPSG:{sorted(wrong)} but the map is in EPSG:{epsg}")
@@ -570,10 +575,12 @@ class GCSSceneEngine:
         source_id: str = "custom_geotiff",
         feature_cache: TileFeatureCache | None = None,
         frames: Sequence[FlightFrame] = (),
+        query_map_path: Path | None = None,
     ) -> GCSSceneEngine:
         """Load a UTM GeoTIFF, tile it, and index DINOv2 features, cached or computed now.
 
         With ``frames``, queries are real UAV photos instead of crops rendered from the map.
+        With ``query_map_path``, crops are rendered from that imagery (another survey year).
         """
         image, raw_transform, epsg = load_utm_map(str(map_path))
         transform = (
@@ -584,6 +591,11 @@ class GCSSceneEngine:
             float(raw_transform[4]),
             float(raw_transform[5]),
         )
+        query_image: np.ndarray | None = None
+        if query_map_path is not None:
+            query_image, query_transform, query_epsg = load_utm_map(str(query_map_path))
+            if (query_transform, query_epsg) != (raw_transform, epsg):
+                raise ValueError("Query imagery and map must share one pixel grid")
         metres_per_pixel = abs(transform[0])
         footprint_m = ground_footprint_m(altitude_m, fov_deg)
         tile_size = round(footprint_m / metres_per_pixel)
@@ -618,6 +630,7 @@ class GCSSceneEngine:
             split=split,
             source_id=source_id,
             frames=frames,
+            query_image=query_image,
         )
 
     @classmethod
@@ -850,7 +863,7 @@ class GCSSceneEngine:
             self.load_frame(frame).image
             if frame is not None
             else render_georeferenced_frame(
-                self.map_image,
+                self.query_image,
                 self.transform,
                 east,
                 north,
