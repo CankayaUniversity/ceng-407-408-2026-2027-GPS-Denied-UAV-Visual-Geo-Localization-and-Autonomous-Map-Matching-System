@@ -16,6 +16,8 @@ Because this repository is **public**, every contributor must follow these rules
   notebooks with outputs (`data/`, `artifacts/`, `*.tif`, `*.pth`, `*.faiss`, etc.).
 - **Each contributor uses their own Google account & private Google Drive.**
   Do not share OAuth tokens or service-account keys across the team.
+- **Never commit** the shared Drive folder's ID or URL, or a Colab backend URL or token. They
+  belong in your untracked `.env` only.
 - **Data split discipline:** keep `dev`, `val`, and `test` regions geographically
   disjoint and never touch the `test` split during development or tuning.
 
@@ -148,6 +150,46 @@ TORCH_HOME=/content/drive/MyDrive/uav-geoloc/cache/torch
 > set, `scripts/run_experiment.py` computes reference-map tile features once per
 > dataset/split/model and reuses the cached `.npz` across subsequent runs. Held-out
 > `test` splits are blocked by default unless `--allow-test-split` is passed explicitly.
+
+### Sync Datasets & Cached Features (`scripts/sync_drive_data.py`)
+
+Add the settings you need to your untracked `.env` (placeholders shown):
+
+```dotenv
+UAV_GEOLOC_DRIVE_FOLDER_ID=<shared-drive-folder-id>
+UAV_GEOLOC_CACHE_DIR=cache/features
+UAV_GEOLOC_COLAB_BACKEND_URL=<https-url-of-your-colab-backend>
+UAV_GEOLOC_COLAB_TOKEN=<your-private-token>
+```
+
+The shared folder should follow the layout above. Common variants such as `UAV-VisLoc/1/` are
+normalized to `uav_visloc/01/`, and anything unrecognized is skipped and listed.
+
+**Download to a local machine.** The downloader (`gdown`) is optional and not a project
+dependency, so add it for the one command. Preview with `--dry-run` first:
+
+```bash
+uv run --with "gdown>=7" python scripts/sync_drive_data.py --dataset uav_visloc --split dev --dry-run
+uv run --with "gdown>=7" python scripts/sync_drive_data.py --dataset uav_visloc --split dev
+uv run --with "gdown>=7" python scripts/sync_drive_data.py --dataset swissimage
+uv run --with "gdown>=7" python scripts/sync_drive_data.py --cache-only
+```
+
+`gdown` can only list folders shared as **"Anyone with the link"**. If the team folder is private,
+use the mount mode below. Files that already exist locally are kept, not updated.
+
+**Use a mounted Drive without downloading (Colab).** Set `UAV_GEOLOC_DATA_DIR` and
+`UAV_GEOLOC_CACHE_DIR` to folders on the runtime (e.g. `/content/data`), then link the shared folder:
+
+```bash
+python scripts/sync_drive_data.py --mount-root /content/drive/MyDrive/uav-geoloc
+```
+
+Links are made per region or file, so `test` regions stay out of the data folder. New cache files
+are written to the runtime, not to Drive.
+
+`dev` and `val` are synced by default. `--split test` is refused unless `--allow-test` is also
+passed, which is for final evaluation only.
 
 ---
 
