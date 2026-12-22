@@ -223,6 +223,20 @@ def _metrics(metrics: LocalizationMetrics) -> dict[str, Any]:
     }
 
 
+def equivalence_p_value(
+    hits_a: Sequence[bool], hits_b: Sequence[bool], p_tost: float, margin: float
+) -> float:
+    """Return the TOST p-value, or an exact one if the outcomes are identical in all pairs.
+
+    Without a differing pair the standard error is zero, and TOST gives p = 0 however few frames
+    there are. If the success rates differed by ``margin``, at least that share of pairs would
+    differ, so ``n`` pairs without a difference have probability ``(1 - margin) ** n`` at most.
+    """
+    if list(hits_a) == list(hits_b):
+        return float((1.0 - margin) ** len(hits_a))
+    return p_tost
+
+
 def sensitivity_design(
     records: Sequence[FrameEvaluationRecord], conditions: Mapping[str, Mapping[str, Any]]
 ) -> tuple[np.ndarray, list[str], list[str]]:
@@ -351,7 +365,8 @@ def analyse_group_a(cfg: GroupAConfig, folder: Path) -> dict[str, Any]:
                 tost = tost_paired_proportions(
                     hits_a, hits_b, margin=float(settings["tost_margin"]), alpha=alpha
                 )
-                add("tost_success", variant, name, tost.p_value, tost)
+                p_tost = equivalence_p_value(hits_a, hits_b, tost.p_value, tost.margin)
+                add("tost_success", variant, name, p_tost, tost)
                 runtime = wilcoxon_signed_rank_test(
                     [a.runtime_s for a, _ in chosen_pairs],
                     [b.runtime_s for _, b in chosen_pairs],

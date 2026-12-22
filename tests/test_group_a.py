@@ -17,6 +17,7 @@ from uav_geoloc.evaluation import FrameEvaluationRecord
 from uav_geoloc.group_a import (
     GroupARun,
     analyse_group_a,
+    equivalence_p_value,
     load_group_a_config,
     run_group_a,
     sensitivity_design,
@@ -232,6 +233,14 @@ def test_unequal_frames_are_refused_and_mixed_commits_reported(tmp_path: Path) -
         analyse_group_a(cfg, tmp_path)
     _write_results(tmp_path, "b", [_record(0, 1.0), _record(1, 1.0)], commit="def")
     assert any("2 different code" in w for w in analyse_group_a(cfg, tmp_path)["warnings"])
+
+
+def test_identical_outcomes_are_no_proof_of_equivalence_with_few_frames() -> None:
+    few, many = [True] * 8, [True] * 59
+    assert equivalence_p_value(few, few, 0.0, 0.05) == pytest.approx(0.6634204312890623)
+    assert equivalence_p_value(many[:58], many[:58], 0.0, 0.05) > 0.05
+    assert equivalence_p_value(many, many, 0.0, 0.05) < 0.05
+    assert equivalence_p_value([True, False], [True, True], 0.3, 0.05) == 0.3
 
 
 def test_sensitivity_predictors() -> None:
