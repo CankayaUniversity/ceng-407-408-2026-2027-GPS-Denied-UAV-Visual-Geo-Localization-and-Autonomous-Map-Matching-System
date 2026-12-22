@@ -1,23 +1,27 @@
+import importlib.util
 import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
 import rasterio
+import yaml
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.transform import from_origin
 
-from uav_geoloc.config import DatasetConfig
+from uav_geoloc.config import DatasetConfig, load_experiment_config
 from uav_geoloc.data import (
     CameraMetadata,
     FlightFrame,
     FlightSequence,
     GeoBounds,
+    IncompleteRegionError,
     RegionSplit,
     SplitManifest,
     SplitOverlapError,
     TestSplitAccessError,
     UAVVisLocDataset,
+    check_region,
     latlon_to_utm,
     load_split_manifest,
     normalize_heading_deg,
@@ -371,3 +375,123 @@ def test_uav_visloc_adapter_integration_and_test_guard(tmp_path: Path) -> None:
     test_cfg = DatasetConfig(name="uav_visloc", split="test", map_path=str(manifest_file))
     with pytest.raises(TestSplitAccessError, match="allow_test=True"):
         load_dataset(test_cfg, data_dir=data_dir, seed=0)
+
+
+# ---------- incomplete regions ----------
+
+
+def _remove_frames(data_dir: Path, region: RegionSplit, *indices: int) -> None:
+    for i in indices:
+        (data_dir / region.flight_dir / f"{region.region_id}_{i:04d}.tif").unlink()
+
+
+def test_region_check_counts_missing_files(tmp_path: Path) -> None:
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    region = manifest.regions[0]
+    assert check_region(data_dir, region).complete
+
+    _remove_frames(data_dir, region, 0, 2)
+    (data_dir / region.satellite_map).unlink()
+    check = check_region(data_dir, region)
+    assert (check.frames_listed, check.frames_found) == (3, 1)
+    assert check.missing == ("01_0000.tif", "01_0002.tif")
+    assert not check.map_present
+    assert not check.complete
+
+    (data_dir / region.metadata_csv).unlink()
+    check = check_region(data_dir, region)
+    assert (check.frames_listed, check.missing, check.complete) == (None, (), False)
+
+
+def test_partial_flights_need_explicit_permission(tmp_path: Path) -> None:
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    region = manifest.regions[0]
+    _remove_frames(data_dir, region, 1)
+    with pytest.raises(IncompleteRegionError, match=r"region 01 is incomplete: 1 of 3 frame"):
+        UAVVisLocDataset(data_dir, manifest).load_flight(region)
+
+    dataset = UAVVisLocDataset(data_dir, manifest, allow_missing_frames=True)
+    flight = dataset.load_flight(region)
+    assert [f.sequence_index for f in flight.frames] == [0, 2]  # keeps the place in the flight
+    assert flight.frames_missing == 1
+    assert dataset.load_flight(manifest.regions[1]).frames_missing == 0
+    with pytest.raises(TestSplitAccessError):
+        dataset.load_flight(manifest.regions[2])
+
+    _remove_frames(data_dir, region, 0, 2)
+    with pytest.raises(IncompleteRegionError, match="3 of 3"):
+        dataset.load_flight(region)
+
+
+def _write_manifest(path: Path, manifest: SplitManifest) -> Path:
+    regions = []
+    for r in manifest.regions:
+        regions.append(
+            {
+                "id": r.region_id,
+                "split": r.split,
+                "terrain": r.terrain,
+                "epsg": r.epsg,
+                "bounds": {k: getattr(r.bounds, k) for k in ("west", "south", "east", "north")},
+                "camera": {"model": r.camera.model, "fov_deg": r.camera.fov_deg},
+                "flight_dir": r.flight_dir,
+                "metadata_csv": r.metadata_csv,
+                "satellite_map": r.satellite_map,
+            }
+        )
+    path.write_text(yaml.safe_dump({"dataset": "uav_visloc", "regions": regions}), "utf-8")
+    return path
+
+
+def test_partial_flight_is_recorded_in_the_scene(tmp_path: Path) -> None:
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    path = _write_manifest(tmp_path / "manifest.yaml", manifest)
+    _remove_frames(data_dir, manifest.regions[0], 0)
+    cfg = DatasetConfig(name="uav_visloc", map_path=str(path), num_frames=0)
+    with pytest.raises(IncompleteRegionError):
+        load_dataset(cfg, data_dir=data_dir, seed=0)
+    allowed = DatasetConfig(
+        name="uav_visloc", map_path=str(path), num_frames=0, allow_missing_frames=True
+    )
+    scene = load_dataset(allowed, data_dir=data_dir, seed=0)
+    assert len(scene.queries) == 2
+    assert scene.metadata == {"region_id": "01", "frames_missing": 1}
+    (data_dir / manifest.regions[0].satellite_map).unlink()
+    with pytest.raises(FileNotFoundError, match="satellite map not found"):
+        load_dataset(allowed, data_dir=data_dir, seed=0)
+
+
+def test_allow_missing_frames_must_be_a_boolean(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    text = "name: x\ndataset:\n  name: uav_visloc\n  allow_missing_frames: {}\n"
+    text += "conditions:\n- name: ideal\n"
+    path.write_text(text.format("true"), encoding="utf-8")
+    assert load_experiment_config(path).dataset.allow_missing_frames
+    path.write_text(text.format("'no'"), encoding="utf-8")
+    with pytest.raises(ValueError, match="allow_missing_frames"):
+        load_experiment_config(path)
+
+
+def test_check_script(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = Path(__file__).resolve().parents[1] / "scripts" / "check_dataset.py"
+    spec = importlib.util.spec_from_file_location("check_dataset", source)
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    args = ["--data-dir", str(data_dir)]
+    args += ["--manifest", str(_write_manifest(tmp_path / "manifest.yaml", manifest))]
+    assert script.main(args) == 0
+    out = capsys.readouterr().out
+    assert "2 of 2 region(s) complete" in out
+    assert "09" not in out.replace(str(data_dir), "")  # the test region stays out
+
+    _remove_frames(data_dir, manifest.regions[1], 1)
+    assert script.main(args) == 1
+    assert ["07", "val", "2/3", "1", "yes"] in [
+        line.split() for line in capsys.readouterr().out.splitlines()
+    ]
+    assert script.main([*args, "--split", "test"]) == 2
+    assert "allow_test" in capsys.readouterr().err

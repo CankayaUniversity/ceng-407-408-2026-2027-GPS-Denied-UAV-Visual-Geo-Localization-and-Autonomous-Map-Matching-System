@@ -46,4 +46,5 @@ def scene_from_flight(flight: FlightSequence, cfg: DatasetConfig) -> DatasetScen
         tiles=tiles,
         queries=queries,
         footprint_m=footprint_m,
+        metadata={"region_id": flight.region_id, "frames_missing": flight.frames_missing},
     )
