@@ -1,5 +1,6 @@
 """Offline tests for the Group A experiment runner and its statistics."""
 
+import importlib.util
 import json
 from collections.abc import Sequence
 from dataclasses import asdict
@@ -10,7 +11,6 @@ import numpy as np
 import pytest
 import yaml
 
-from scripts import run_group_a as cli
 from uav_geoloc.baselines import default_registry
 from uav_geoloc.config import load_experiment_config
 from uav_geoloc.evaluation import FrameEvaluationRecord
@@ -24,7 +24,8 @@ from uav_geoloc.group_a import (
     write_run_config,
 )
 
-CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CONFIGS = REPO_ROOT / "configs"
 ANALYSIS = {
     "success_threshold_m": 25.0,
     "alpha": 0.05,
@@ -33,6 +34,17 @@ ANALYSIS = {
     "n_boot": 50,
     "dense_variant": None,
 }
+
+
+def _load_script() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "run_group_a", REPO_ROOT / "scripts" / "run_group_a.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _config(tmp_path: Path, **changes: Any) -> Path:
@@ -149,6 +161,7 @@ def test_runs_and_analysis_on_synthetic_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("UAV_GEOLOC_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    cli = _load_script()
     path = str(_config(tmp_path))
     assert cli.main(["--config", path, "--dry-run"]) == 0
     assert not (tmp_path / "artifacts").exists()
