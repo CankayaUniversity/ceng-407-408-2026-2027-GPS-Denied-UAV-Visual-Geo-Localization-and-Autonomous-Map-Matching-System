@@ -1,5 +1,6 @@
 import importlib.util
 import warnings
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -113,7 +114,7 @@ def _create_synthetic_uav_visloc_tree(tmp_path: Path) -> tuple[Path, SplitManife
     ):
         e0, n0, epsg = latlon_to_utm(lat0, lon0, epsg=region.resolved_epsg)
         _write_rgb_tiff(
-            tmp_path / region.satellite_map,
+            tmp_path / region.satellite_maps[0],
             world,
             georeferenced=True,
             origin_e=e0 - 60.0,
@@ -391,7 +392,7 @@ def test_region_check_counts_missing_files(tmp_path: Path) -> None:
     assert check_region(data_dir, region).complete
 
     _remove_frames(data_dir, region, 0, 2)
-    (data_dir / region.satellite_map).unlink()
+    (data_dir / region.satellite_maps[0]).unlink()
     check = check_region(data_dir, region)
     assert (check.frames_listed, check.frames_found) == (3, 1)
     assert check.missing == ("01_0000.tif", "01_0002.tif")
@@ -436,7 +437,9 @@ def _write_manifest(path: Path, manifest: SplitManifest) -> Path:
                 "camera": {"model": r.camera.model, "fov_deg": r.camera.fov_deg},
                 "flight_dir": r.flight_dir,
                 "metadata_csv": r.metadata_csv,
-                "satellite_map": r.satellite_map,
+                "satellite_map": list(r.satellite_maps)
+                if len(r.satellite_maps) > 1
+                else r.satellite_map,
             }
         )
     path.write_text(yaml.safe_dump({"dataset": "uav_visloc", "regions": regions}), "utf-8")
@@ -456,7 +459,7 @@ def test_partial_flight_is_recorded_in_the_scene(tmp_path: Path) -> None:
     scene = load_dataset(allowed, data_dir=data_dir, seed=0)
     assert len(scene.queries) == 2
     assert scene.metadata == {"region_id": "01", "frames_missing": 1}
-    (data_dir / manifest.regions[0].satellite_map).unlink()
+    (data_dir / manifest.regions[0].satellite_maps[0]).unlink()
     with pytest.raises(FileNotFoundError, match="satellite map not found"):
         load_dataset(allowed, data_dir=data_dir, seed=0)
 
@@ -495,3 +498,39 @@ def test_check_script(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     ]
     assert script.main([*args, "--split", "test"]) == 2
     assert "allow_test" in capsys.readouterr().err
+
+
+def test_flight_with_a_map_in_parts(tmp_path: Path) -> None:
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    region = manifest.regions[0]
+    assert isinstance(region.satellite_map, str)
+    path = _write_manifest(tmp_path / "manifest.yaml", manifest)
+    cfg = DatasetConfig(name="uav_visloc", map_path=str(path), num_frames=0)
+    whole = load_dataset(cfg, data_dir=data_dir, seed=0)
+
+    names = []
+    with rasterio.open(data_dir / region.satellite_map) as src:
+        pixels = np.moveaxis(src.read(), 0, -1)
+        origin_e, origin_n = src.transform.c, src.transform.f
+    (data_dir / region.satellite_map).unlink()
+    for i, (c0, c1) in enumerate([(0, 100), (100, 240)]):
+        names.append(f"uav_visloc/01/part{i}.tif")
+        _write_rgb_tiff(
+            data_dir / names[-1],
+            pixels[:, c0:c1],
+            georeferenced=True,
+            origin_e=origin_e + c0 * 0.5,
+            origin_n=origin_n,
+        )
+    split = replace(region, satellite_map=tuple(names))
+    regions = (split, *manifest.regions[1:])
+    _write_manifest(path, replace(manifest, regions=regions))
+    joined = load_dataset(cfg, data_dir=data_dir, seed=0)
+    assert np.array_equal(joined.map_image, whole.map_image)
+    assert joined.transform == whole.transform
+    assert joined.tiles == whole.tiles
+
+    (data_dir / names[1]).unlink()
+    assert not check_region(data_dir, split).map_present
+    with pytest.raises(FileNotFoundError, match=r"part1\.tif"):
+        load_dataset(cfg, data_dir=data_dir, seed=0)

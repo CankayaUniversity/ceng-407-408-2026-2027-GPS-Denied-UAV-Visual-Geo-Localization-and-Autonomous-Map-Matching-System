@@ -228,7 +228,7 @@ class RegionSplit:
     camera: CameraMetadata
     flight_dir: str
     metadata_csv: str
-    satellite_map: str
+    satellite_map: str | tuple[str, ...]  # several files if the map comes in parts
     epsg: int | None = None
     description: str = ""
 
@@ -242,6 +242,13 @@ class RegionSplit:
             raise ValueError(f"Invalid terrain {self.terrain!r}; expected one of: {supported}")
         if self.epsg is not None and self.epsg <= 0:
             raise ValueError(f"epsg must be positive, got {self.epsg!r}")
+        if not self.satellite_maps:
+            raise ValueError(f"Region {self.region_id!r} has no satellite map")
+
+    @property
+    def satellite_maps(self) -> tuple[str, ...]:
+        """Return all files of the map."""
+        return (self.satellite_map,) if isinstance(self.satellite_map, str) else self.satellite_map
 
     @property
     def resolved_epsg(self) -> int:
@@ -262,7 +269,7 @@ class FlightSequence:
     terrain: str
     epsg: int
     frames: tuple[FlightFrame, ...]
-    satellite_map_path: Path
+    satellite_map_paths: tuple[Path, ...]
     frames_missing: int = 0  # listed in the metadata, but without an image
 
     def __post_init__(self) -> None:
@@ -408,6 +415,7 @@ def split_manifest_from_dict(raw: Any, *, source: Path) -> SplitManifest:
                 else None
             ),
         )
+        map_raw = entry["satellite_map"]
         regions.append(
             RegionSplit(
                 region_id=str(entry["id"]),
@@ -417,7 +425,11 @@ def split_manifest_from_dict(raw: Any, *, source: Path) -> SplitManifest:
                 camera=camera,
                 flight_dir=str(entry["flight_dir"]),
                 metadata_csv=str(entry["metadata_csv"]),
-                satellite_map=str(entry["satellite_map"]),
+                satellite_map=(
+                    tuple(str(part) for part in map_raw)
+                    if isinstance(map_raw, list)
+                    else str(map_raw)
+                ),
                 epsg=int(entry["epsg"]) if entry.get("epsg") is not None else None,
                 description=str(entry.get("description", "")),
             )
@@ -591,7 +603,7 @@ def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
         split=region.split,
         frames_listed=len(names) if names is not None else None,
         missing=tuple(name for name in names or () if name not in present),
-        map_present=(data_dir / region.satellite_map).is_file(),
+        map_present=all((data_dir / part).is_file() for part in region.satellite_maps),
     )
 
 
@@ -671,7 +683,6 @@ class UAVVisLocDataset:
         """
         _check_split_access(region.split, allow_test=allow_test)
         csv_path = self._data_dir / region.metadata_csv
-        satellite_path = self._data_dir / region.satellite_map
         missing: tuple[str, ...] = ()
         if self._verify_files:
             check = check_region(self._data_dir, region)
@@ -694,7 +705,7 @@ class UAVVisLocDataset:
             terrain=region.terrain,
             epsg=frames[0].epsg,
             frames=tuple(frames),
-            satellite_map_path=satellite_path,
+            satellite_map_paths=tuple(self._data_dir / part for part in region.satellite_maps),
             frames_missing=len(missing),
         )
 

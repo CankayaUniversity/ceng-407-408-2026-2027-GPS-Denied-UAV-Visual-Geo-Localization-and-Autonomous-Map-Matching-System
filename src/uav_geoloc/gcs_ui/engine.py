@@ -576,13 +576,15 @@ class GCSSceneEngine:
         feature_cache: TileFeatureCache | None = None,
         frames: Sequence[FlightFrame] = (),
         query_map_path: Path | None = None,
+        more_map_parts: Sequence[Path] = (),
     ) -> GCSSceneEngine:
         """Load a UTM GeoTIFF, tile it, and index DINOv2 features, cached or computed now.
 
         With ``frames``, queries are real UAV photos instead of crops rendered from the map.
         With ``query_map_path``, crops are rendered from that imagery (another survey year).
+        ``more_map_parts`` are the other files of a map that comes in parts.
         """
-        image, raw_transform, epsg = load_utm_map(str(map_path))
+        image, raw_transform, epsg = load_utm_map([map_path, *more_map_parts])
         transform = (
             float(raw_transform[0]),
             float(raw_transform[1]),

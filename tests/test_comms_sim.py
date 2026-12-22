@@ -65,7 +65,7 @@ def _make_flight(
         terrain="rural",
         epsg=32636,
         frames=frames,
-        satellite_map_path=Path("fake_sat.tif"),
+        satellite_map_paths=(Path("fake_sat.tif"),),
     )
 
 

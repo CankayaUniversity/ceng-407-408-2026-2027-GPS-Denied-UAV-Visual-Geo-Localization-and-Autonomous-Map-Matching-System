@@ -203,7 +203,7 @@ class SatLocDataset:
             terrain=region.terrain,
             epsg=epsg,
             frames=tuple(frames),
-            satellite_map_path=self._data_dir / region.satellite_map,
+            satellite_map_paths=tuple(self._data_dir / part for part in region.satellite_maps),
         )
 
     def iter_flights(

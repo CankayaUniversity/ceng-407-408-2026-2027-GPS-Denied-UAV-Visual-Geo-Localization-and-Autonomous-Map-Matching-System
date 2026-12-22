@@ -101,17 +101,21 @@ def _load_geotiff_scene(
     fov_deg: float,
     frames: Sequence[FlightFrame] = (),
     query_map_path: Path | None = None,
+    more_map_parts: Sequence[Path] = (),
 ) -> GCSSceneEngine:
     """Load a map, reusing cached DINOv2 tile features when a cache directory is set."""
     tile_overlap = float(request.params.get("tile_overlap", 0.5))
     feature_cache: TileFeatureCache | None = None
     if ctx.cache_dir is not None and request.extractor is None:
-        relative = map_path.is_relative_to(ctx.data_dir)
+        names = [
+            (path.relative_to(ctx.data_dir) if path.is_relative_to(ctx.data_dir) else path)
+            for path in (map_path, *more_map_parts)
+        ]
         feature_cache = TileFeatureCache(
             cache_dir=ctx.cache_dir,
             dataset=source_id,
             split=request.split,
-            map_path=(map_path.relative_to(ctx.data_dir) if relative else map_path).as_posix(),
+            map_path=";".join(name.as_posix() for name in names),
             tile_overlap=tile_overlap,
             altitude_m=altitude_m,
             fov_deg=fov_deg,
@@ -131,6 +135,7 @@ def _load_geotiff_scene(
         feature_cache=feature_cache,
         frames=frames,
         query_map_path=query_map_path,
+        more_map_parts=more_map_parts,
     )
 
 
@@ -304,6 +309,10 @@ class SwissImageSource:
         )
 
 
+def _has_map(ctx: SourceContext, region: RegionSplit) -> bool:
+    return all(ctx.resolve(part).is_file() for part in region.satellite_maps)
+
+
 class UAVVisLocSource:
     """UAV-VisLoc regions, queried with map crops or with the real UAV photos."""
 
@@ -321,7 +330,7 @@ class UAVVisLocSource:
                 )
                 for split in DEFAULT_ALLOWED_SPLITS:
                     for region in dataset.list_regions(split, allow_test=False):
-                        if ctx.resolve(region.satellite_map).is_file():
+                        if _has_map(ctx, region):
                             ready_region = region.region_id
                             ready_split = split
                             break
@@ -373,10 +382,11 @@ class UAVVisLocSource:
             verify_files=False,
         )
         region = self._select_region(ctx, request, dataset)
-        map_path = ctx.resolve(region.satellite_map)
-        if not map_path.is_file():
+        map_path, *more_parts = (ctx.resolve(part) for part in region.satellite_maps)
+        absent = [path for path in (map_path, *more_parts) if not path.is_file()]
+        if absent:
             raise FileNotFoundError(
-                f"UAV-VisLoc satellite map not found: {map_path}. "
+                f"UAV-VisLoc satellite map not found: {absent[0]}. "
                 "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
             )
         if mode == "map_crops":
@@ -387,6 +397,7 @@ class UAVVisLocSource:
                 map_path,
                 altitude_m=float(params.get("altitude_m", 80.0)),
                 fov_deg=float(params.get("fov_deg", region.camera.fov_deg)),
+                more_map_parts=more_parts,
             )
 
         flight = dataset.load_flight(region, allow_test=request.allow_test)
@@ -404,6 +415,7 @@ class UAVVisLocSource:
             altitude_m=sum(f.altitude_m for f in frames) / len(frames),
             fov_deg=region.camera.fov_deg,
             frames=frames,
+            more_map_parts=more_parts,
         )
 
     @staticmethod
@@ -417,7 +429,7 @@ class UAVVisLocSource:
             raise ValueError(f"No UAV-VisLoc regions found for split {split!r}")
         requested_id = request.params.get("region_id")
         if requested_id is None:
-            present = (r for r in regions if ctx.resolve(r.satellite_map).is_file())
+            present = (r for r in regions if _has_map(ctx, r))
             return next(present, regions[0])
         for region in regions:
             if region.region_id == str(requested_id):

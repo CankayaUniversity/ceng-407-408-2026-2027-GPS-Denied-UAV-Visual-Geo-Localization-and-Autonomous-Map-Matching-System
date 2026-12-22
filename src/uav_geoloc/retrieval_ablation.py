@@ -336,12 +336,13 @@ def load_uav_visloc_ablation_scenes(
 
     for split in splits_needed:
         for flight in dataset.iter_flights(split, allow_test=False):
-            if not flight.satellite_map_path.is_file():
+            absent = [path for path in flight.satellite_map_paths if not path.is_file()]
+            if absent:
                 raise FileNotFoundError(
-                    f"UAV-VisLoc satellite map not found: {flight.satellite_map_path}. "
+                    f"UAV-VisLoc satellite map not found: {absent[0]}. "
                     "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
                 )
-            map_image, transform, _epsg = load_utm_map(str(flight.satellite_map_path))
+            map_image, transform, _epsg = load_utm_map(flight.satellite_map_paths)
             metres_per_pixel = abs(transform[0])
             subsampled = flight.frames[:: cfg.frame_stride]
             if cfg.max_frames_per_region > 0:
