@@ -23,10 +23,14 @@ cpu = [
 cu126 = [
     "torch>=2.3; sys_platform == 'linux' or sys_platform == 'win32'",
 ]
+baselines = [
+    "opencv-python-headless>=4.10",
+]
 
 [dependency-groups]
 dev = [
     "mypy>=1.13",
+    "opencv-python-headless>=4.10",
     "pre-commit>=4.0",
     "pytest>=8.3",
     "pytest-cov>=6.0",
