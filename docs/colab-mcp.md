@@ -284,7 +284,36 @@ python scripts/colab_run.py \
 Results (including commit hash, config snapshot, and recall metrics) are written to
 `${UAV_GEOLOC_ARTIFACTS_DIR}/<run_name>/results.json` on your private Google Drive.
 
-### 4. End-to-End Verification Checklist & Troubleshooting
+### 4. Full-Pipeline and Baseline Runs (Resumable)
+
+`--script run_baseline` runs any registered method end to end. Configs with the same dataset
+section, conditions and seed give every method identical frames, so their records can be compared
+frame by frame:
+
+```bash
+python scripts/colab_run.py --script run_baseline --run-name ours_bern \
+  --config configs/ours_swissimage_cross_year_dev.yaml --with-lightglue --with-roma
+python scripts/colab_run.py --script run_baseline --run-name wildnav_bern \
+  --config configs/wildnav_swissimage_cross_year_dev.yaml --with-baselines
+```
+
+- **After a disconnect,** run the same command again with the same `--run-name`. Finished frames are
+  read from `records.jsonl` and skipped. Resuming is refused if the config or the commit has changed,
+  so check out the same commit first. Drive uploads in the background: a few of the last frames may
+  be missing after a crash, and they are simply computed again.
+- `results.json` lists the GPU and PyTorch version per number of frames under `environments`. Compare
+  times per frame only between runs that used one and the same GPU.
+- `--with-lightglue`, `--with-loftr`, `--with-roma` and `--with-baselines` install optional packages.
+  Colab's PyTorch and NumPy versions are pinned during the install, so pip fails instead of
+  replacing them.
+- **SuperGlue (WildNav) is licensed for noncommercial research only and must not be redistributed.**
+  Clone the official repository yourself into a private Drive folder that is not shared, and set
+  `UAV_GEOLOC_SUPERGLUE_DIR` in your `.env`. Never add it to this repository or a shared folder.
+- With `calibration_path: null` our pipeline accepts every pose and reports no error radius. Use a
+  calibration fitted on validation regions for final results.
+- The held-out split stays locked unless `--allow-test-split` is passed (final evaluation only).
+
+### 5. End-to-End Verification Checklist & Troubleshooting
 
 Before running full experiments on a new Colab runtime, verify:
 

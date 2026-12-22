@@ -5,7 +5,7 @@ from __future__ import annotations
 from uav_geoloc.baselines.anyloc import ANYLOC_SPEC, AnyLocVladBaseline
 from uav_geoloc.baselines.base import BaselineSpec
 from uav_geoloc.baselines.classical import ORB_SPEC, SIFT_SPEC, ClassicalBaseline
-from uav_geoloc.baselines.ours import OURS_SPEC, OursCascadedBaseline
+from uav_geoloc.baselines.ours import OURS_SPEC, create_ours
 from uav_geoloc.baselines.registry import BaselineRegistry
 from uav_geoloc.baselines.stub import STUB_SPEC, StubBaseline
 from uav_geoloc.baselines.wildnav import (
@@ -86,7 +86,7 @@ COMPETITOR_SPECS: tuple[BaselineSpec, ...] = (
 def default_registry() -> BaselineRegistry:
     """Return a new registry with all built-in baselines and competitor slots."""
     registry = BaselineRegistry()
-    registry.register(OURS_SPEC, OursCascadedBaseline)
+    registry.register(OURS_SPEC, create_ours)
     registry.register(SIFT_SPEC, lambda **kwargs: ClassicalBaseline("sift", **kwargs))
     registry.register(ORB_SPEC, lambda **kwargs: ClassicalBaseline("orb", **kwargs))
     registry.register(ANYLOC_SPEC, AnyLocVladBaseline)

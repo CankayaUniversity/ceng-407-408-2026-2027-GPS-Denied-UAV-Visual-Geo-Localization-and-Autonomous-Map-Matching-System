@@ -42,6 +42,8 @@ class DatasetScene:
 class DatasetAdapter(Protocol):
     """Protocol implemented by all dataset adapters (synthetic, SWISSIMAGE, etc.)."""
 
-    def load(self, cfg: DatasetConfig, data_dir: Path, seed: int) -> DatasetScene:
+    def load(
+        self, cfg: DatasetConfig, data_dir: Path, seed: int, *, allow_test: bool = False
+    ) -> DatasetScene:
         """Load the reference map, build tiles, and return query frames with ground truth."""
         ...

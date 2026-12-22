@@ -15,8 +15,10 @@ from uav_geoloc.tiling import ground_footprint_m, make_tiles
 class SyntheticDatasetAdapter:
     """Generates a deterministic textured world and nadir query frames in memory."""
 
-    def load(self, cfg: DatasetConfig, data_dir: Path, seed: int) -> DatasetScene:
-        del data_dir  # synthetic data is generated in memory
+    def load(
+        self, cfg: DatasetConfig, data_dir: Path, seed: int, *, allow_test: bool = False
+    ) -> DatasetScene:
+        del data_dir, allow_test  # synthetic data is generated in memory
         rng = np.random.default_rng(seed)
         world = make_world(cfg.map_size, seed)
         footprint = ground_footprint_m(cfg.altitude_m, cfg.fov_deg)

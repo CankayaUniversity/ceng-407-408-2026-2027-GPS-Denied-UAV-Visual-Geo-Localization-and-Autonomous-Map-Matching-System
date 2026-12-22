@@ -1,0 +1,27 @@
+# WildNav on the same frames as configs/ours_swissimage_cross_year_dev.yaml. Needs a GPU and the
+# official SuperGlue checkout, see src/uav_geoloc/baselines/superglue.py.
+name: wildnav-swissimage-cross-year-dev
+seed: 0
+
+dataset:
+  name: swissimage
+  split: dev
+  area:
+    id: bern_city
+    size_m: 1000
+  resolution_m: 0.25
+  altitude_m: 100.0
+  fov_deg: 70.0
+  num_frames: 100
+  frame_size: 800
+  tile_overlap: 0.5
+
+baseline:
+  id: wildnav
+
+conditions:
+  - name: ideal
+  - name: heading_10
+    heading_error_deg: 10.0
+  - name: heading_30
+    heading_error_deg: 30.0

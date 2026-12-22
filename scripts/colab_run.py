@@ -4,7 +4,7 @@ Reads non-PyTorch runtime dependencies dynamically from ``pyproject.toml``,
 installs them alongside ``pip install --no-deps -e .`` so Google Colab's
 pre-installed CUDA PyTorch stack remains untouched, pre-loads ``.env`` variables
 (such as ``TORCH_HOME``) into the child process environment, and invokes
-``scripts/run_experiment.py``.
+``scripts/run_experiment.py`` or ``scripts/run_baseline.py``.
 """
 
 from __future__ import annotations
@@ -17,12 +17,27 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Collection, Mapping, Sequence
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 # Packages provided by Google Colab's pre-installed CUDA runtime that must not be overwritten.
 PRESERVED_COLAB_PACKAGES: frozenset[str] = frozenset(
     {"torch", "torchvision", "torchaudio", "numpy"}
 )
+
+RUN_SCRIPTS: tuple[str, ...] = ("run_experiment", "run_baseline")
+
+# Optional packages. Installed together with pins of the preserved packages, so pip either keeps
+# Colab's CUDA PyTorch or fails, and never replaces it.
+EXTRA_PACKAGES: dict[str, tuple[str, ...]] = {
+    "lightglue": (
+        "lightglue @ git+https://github.com/cvg/LightGlue.git"
+        "@5a650c444718caffc2669dc0094cde908f42dd73",
+    ),
+    "loftr": ("kornia>=0.7",),
+    "roma": ("romatch>=0.1.2,<0.2",),
+    "baselines": ("opencv-python-headless>=4.10",),
+}
 
 MIN_PYTHON_VERSION: tuple[int, int] = (3, 12)
 DEFAULT_COLAB_ENV_FILE = Path("/content/drive/MyDrive/uav-geoloc/.env")
@@ -138,11 +153,26 @@ def resolve_env_file(
     return None
 
 
+def installed_pins(packages: Collection[str] = PRESERVED_COLAB_PACKAGES) -> list[str]:
+    """Return ``name==version`` for each installed package in ``packages``."""
+    pins = []
+    for name in sorted(packages):
+        try:
+            pins.append(f"{name}=={version(name)}")
+        except PackageNotFoundError:
+            continue
+    return pins
+
+
 def build_install_commands(
     repo_root: Path,
     python_executable: str = sys.executable,
+    extras: Sequence[str] = (),
 ) -> list[list[str]]:
     """Build pip commands that preserve Colab's pre-installed CUDA PyTorch."""
+    unknown = set(extras) - set(EXTRA_PACKAGES)
+    if unknown:
+        raise ValueError(f"Unknown extras: {sorted(unknown)}")
     deps = read_lightweight_deps(repo_root)
     commands: list[list[str]] = []
     if deps:
@@ -150,6 +180,11 @@ def build_install_commands(
     commands.append(
         [python_executable, "-m", "pip", "install", "--quiet", "--no-deps", "-e", str(repo_root)]
     )
+    packages = [pkg for name in EXTRA_PACKAGES if name in extras for pkg in EXTRA_PACKAGES[name]]
+    if packages:
+        commands.append(
+            [python_executable, "-m", "pip", "install", "--quiet", *packages, *installed_pins()]
+        )
     return commands
 
 
@@ -159,11 +194,15 @@ def build_experiment_command(
     env_file: Path | None = None,
     run_name: str | None = None,
     python_executable: str = sys.executable,
+    script: str = "run_experiment",
+    allow_test_split: bool = False,
 ) -> list[str]:
-    """Build the ``scripts/run_experiment.py`` command line."""
+    """Build the command line of ``script`` (see ``RUN_SCRIPTS``)."""
+    if script not in RUN_SCRIPTS:
+        raise ValueError(f"script must be one of {RUN_SCRIPTS}, got {script!r}")
     cmd = [
         python_executable,
-        str(repo_root / "scripts" / "run_experiment.py"),
+        str(repo_root / "scripts" / f"{script}.py"),
         "--config",
         str(config),
     ]
@@ -171,6 +210,8 @@ def build_experiment_command(
         cmd.extend(["--env-file", str(env_file)])
     if run_name is not None:
         cmd.extend(["--run-name", run_name])
+    if allow_test_split:
+        cmd.append("--allow-test-split")
     return cmd
 
 
@@ -182,6 +223,9 @@ def build_plan(
     skip_install: bool = False,
     python_executable: str = sys.executable,
     colab_env_file: Path = DEFAULT_COLAB_ENV_FILE,
+    script: str = "run_experiment",
+    extras: Sequence[str] = (),
+    allow_test_split: bool = False,
 ) -> tuple[list[list[str]], Path | None]:
     """Return the ordered command plan and resolved ``.env`` path."""
     resolved_config = config if config.is_absolute() else repo_root / config
@@ -196,7 +240,9 @@ def build_plan(
     commands: list[list[str]] = []
     if not skip_install:
         commands.extend(
-            build_install_commands(repo_root=repo_root, python_executable=python_executable)
+            build_install_commands(
+                repo_root=repo_root, python_executable=python_executable, extras=extras
+            )
         )
     commands.append(
         build_experiment_command(
@@ -205,6 +251,8 @@ def build_plan(
             env_file=resolved_env,
             run_name=run_name,
             python_executable=python_executable,
+            script=script,
+            allow_test_split=allow_test_split,
         )
     )
     return commands, resolved_env
@@ -224,6 +272,9 @@ def run_colab_experiment(
     python_executable: str = sys.executable,
     colab_env_file: Path = DEFAULT_COLAB_ENV_FILE,
     runner: CommandRunner | None = None,
+    script: str = "run_experiment",
+    extras: Sequence[str] = (),
+    allow_test_split: bool = False,
 ) -> list[list[str]]:
     """Build and optionally execute the Colab bootstrap + experiment commands."""
     commands, resolved_env = build_plan(
@@ -234,6 +285,9 @@ def run_colab_experiment(
         skip_install=skip_install,
         python_executable=python_executable,
         colab_env_file=colab_env_file,
+        script=script,
+        extras=extras,
+        allow_test_split=allow_test_split,
     )
     if dry_run:
         return commands
@@ -245,6 +299,18 @@ def run_colab_experiment(
         is_experiment_step = idx == len(commands) - 1
         exec_fn(cmd, repo_root, subprocess_env if is_experiment_step else None)
     return commands
+
+
+def add_extra_flags(parser: argparse.ArgumentParser) -> None:
+    """Add one ``--with-<name>`` flag per optional package group."""
+    for name, packages in EXTRA_PACKAGES.items():
+        label = ", ".join(re.split(r"[ >=<@]", pkg, maxsplit=1)[0] for pkg in packages)
+        parser.add_argument(f"--with-{name}", action="store_true", help=f"Also install {label}")
+
+
+def selected_extras(args: argparse.Namespace) -> tuple[str, ...]:
+    """Return the package groups chosen with ``--with-<name>`` flags."""
+    return tuple(name for name in EXTRA_PACKAGES if getattr(args, f"with_{name}"))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -270,8 +336,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--run-name",
         type=str,
         default=None,
-        help="Optional output folder name passed to scripts/run_experiment.py",
+        help=(
+            "Output folder name. With --script run_baseline, starting again with the same name "
+            "resumes an interrupted run"
+        ),
     )
+    parser.add_argument(
+        "--script",
+        choices=RUN_SCRIPTS,
+        default="run_experiment",
+        help="run_experiment measures retrieval; run_baseline runs any method end to end",
+    )
+    parser.add_argument(
+        "--allow-test-split",
+        action="store_true",
+        help="Unlock dataset.split='test' (final evaluation only)",
+    )
+    add_extra_flags(parser)
     parser.add_argument(
         "--repo-root",
         type=Path,
@@ -297,6 +378,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_name=args.run_name,
         skip_install=args.skip_install,
         dry_run=args.dry_run,
+        script=args.script,
+        extras=selected_extras(args),
+        allow_test_split=args.allow_test_split,
     )
     if args.dry_run:
         for cmd in commands:
