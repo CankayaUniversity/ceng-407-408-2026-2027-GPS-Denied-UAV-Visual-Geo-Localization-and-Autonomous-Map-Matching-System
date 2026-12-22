@@ -750,6 +750,19 @@
           <input id="ctrl-features-path" type="text" placeholder="data/tiles.npz" style="width:150px;" />
         </div>
       </div>
+      <div class="source-params hidden" id="source-params-visloc">
+        <div class="source-group">
+          <label for="ctrl-query-frames">Query frames</label>
+          <select id="ctrl-query-frames" name="query_frames">
+            <option value="map_crops">Map crops</option>
+            <option value="real">Real UAV photos</option>
+          </select>
+        </div>
+        <div class="source-group">
+          <label for="ctrl-region-id">Region</label>
+          <input id="ctrl-region-id" type="text" placeholder="auto" style="width:60px;min-width:60px;" />
+        </div>
+      </div>
       <label class="check-inline" for="ctrl-source-stub">
         <input id="ctrl-source-stub" type="checkbox" checked />
         <span>Stub extractor</span>
@@ -1934,6 +1947,7 @@
 
       $("source-params-synthetic").classList.toggle("hidden", id !== "synthetic");
       $("source-params-geotiff").classList.toggle("hidden", id !== "custom_geotiff");
+      $("source-params-visloc").classList.toggle("hidden", id !== "uav_visloc");
       $("source-error").classList.add("hidden");
 
       if (!src) {
@@ -1990,6 +2004,10 @@
       } else if (source === "custom_geotiff") {
         params.map_path = $("ctrl-map-path").value.trim();
         params.features_path = $("ctrl-features-path").value.trim();
+      } else if (source === "uav_visloc") {
+        params.query_frames = $("ctrl-query-frames").value;
+        const region = $("ctrl-region-id").value.trim();
+        if (region) params.region_id = region;
       }
 
       const btn = $("btn-load-scene");

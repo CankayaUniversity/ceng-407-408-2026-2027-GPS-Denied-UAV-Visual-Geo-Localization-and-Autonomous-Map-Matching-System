@@ -6,6 +6,7 @@ import json
 import math
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,9 @@ from uav_geoloc.confidence import (
     ConfidenceSignals,
     compute_confidence_score,
 )
+from uav_geoloc.data import FlightFrame
 from uav_geoloc.datasets.swissimage import render_georeferenced_frame
+from uav_geoloc.feature_cache import FeatureCacheKey, get_or_compute_tile_features
 from uav_geoloc.features import DinoV2Extractor, VladPCA, l2_normalize
 from uav_geoloc.gcs_ui.schema import (
     LocalizationPayload,
@@ -57,6 +60,11 @@ from uav_geoloc.tiling import Tile, ground_footprint_m, make_tiles
 ExtractorFn = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
 
 VALID_DESCRIPTORS: tuple[str, ...] = ("cls", "gem", "vlad")
+# Real UAV photos are reduced to this longest side before localization.
+REAL_FRAME_MAX_SIDE = 800
+# Defaults of ``DinoV2Extractor.fit_vlad``, recorded in cache keys.
+_VLAD_CLUSTERS = 32
+_VLAD_DIM = 256
 VALID_STAGE3_MATCHERS: tuple[str, ...] = ("none", "stub", "superpoint_lightglue", "loftr")
 VALID_STAGE4_POSES: tuple[str, ...] = ("none", "stub", "roma")
 
@@ -295,6 +303,36 @@ def load_experiment_artifacts(artifacts_dir: Path | None) -> list[dict[str, Any]
     return runs
 
 
+@dataclass(frozen=True)
+class TileFeatureCache:
+    """Where DINOv2 tile features of a scene are cached, and what identifies the scene.
+
+    The resulting key equals the one ``scripts/run_experiment.py`` uses for the same map, so
+    features computed there (for example on Colab) are reused here.
+    """
+
+    cache_dir: Path
+    dataset: str
+    split: str
+    map_path: str
+    tile_overlap: float
+    altitude_m: float
+    fov_deg: float
+
+
+@dataclass(frozen=True, eq=False)
+class QuerySample:
+    """One query image with its ground-truth pose."""
+
+    image: np.ndarray
+    x: float
+    y: float
+    heading_deg: float
+    altitude_m: float
+    footprint_m: float
+    frame_id: str | None = None
+
+
 def _prepare_descriptors_and_extractor(
     crops: list[np.ndarray],
     *,
@@ -305,6 +343,7 @@ def _prepare_descriptors_and_extractor(
     split: str,
     seed: int,
     vlad_model_path: Path | None,
+    feature_cache: TileFeatureCache | None = None,
 ) -> tuple[dict[str, np.ndarray], ExtractorFn, str]:
     req = tuple(requested_descriptors) if requested_descriptors is not None else ("cls", "gem")
     if not req:
@@ -323,8 +362,40 @@ def _prepare_descriptors_and_extractor(
                     "VLAD+PCA must be fitted on 'dev' split only to prevent leakage; "
                     f"got split={split!r}"
                 )
-            dino.fit_vlad(crops, batch_size=batch_size, seed=seed)
-        raw_desc = _describe_batched(dino, crops, batch_size=batch_size)
+            dino.fit_vlad(
+                crops,
+                num_clusters=_VLAD_CLUSTERS,
+                out_dim=_VLAD_DIM,
+                batch_size=batch_size,
+                seed=seed,
+            )
+
+        def compute() -> dict[str, np.ndarray]:
+            return _describe_batched(dino, crops, batch_size=batch_size)
+
+        if feature_cache is None:
+            raw_desc = compute()
+        else:
+            key = FeatureCacheKey(
+                dataset=feature_cache.dataset,
+                split=feature_cache.split,
+                map_path=feature_cache.map_path,
+                model_name=model_name,
+                image_size=dino.image_size,
+                tile_overlap=feature_cache.tile_overlap,
+                altitude_m=feature_cache.altitude_m,
+                fov_deg=feature_cache.fov_deg,
+                num_tiles=len(crops),
+                descriptors=req,
+                precision=dino.precision,
+                vlad_clusters=_VLAD_CLUSTERS if wants_vlad else None,
+                vlad_dim=_VLAD_DIM if wants_vlad else None,
+                seed=seed if wants_vlad and vlad_model_path is None else None,
+                vlad_model_path=str(vlad_model_path) if wants_vlad and vlad_model_path else None,
+            )
+            raw_desc, _hit, _path = get_or_compute_tile_features(
+                feature_cache.cache_dir, key, compute, metadata={"source": "gcs_ui"}
+            )
         return (
             {k: raw_desc[k] for k in req if k in raw_desc},
             dino,
@@ -369,6 +440,7 @@ class GCSSceneEngine:
         split: str = "dev",
         source_id: str = "synthetic",
         retriever: TileRetriever | None = None,
+        frames: Sequence[FlightFrame] = (),
     ) -> None:
         if not tiles:
             raise ValueError("tiles must be non-empty")
@@ -393,6 +465,10 @@ class GCSSceneEngine:
         self.extractor = extractor
         self.artifacts_dir = artifacts_dir
         self._query_counter = 0
+        self.frames = tuple(frames)
+        wrong = {f.epsg for f in self.frames} - {epsg}
+        if wrong:
+            raise ValueError(f"Frames are in EPSG:{sorted(wrong)} but the map is in EPSG:{epsg}")
 
         self.retriever: TileRetriever = (
             retriever
@@ -492,8 +568,13 @@ class GCSSceneEngine:
         artifacts_dir: Path | None = None,
         split: str = "dev",
         source_id: str = "custom_geotiff",
+        feature_cache: TileFeatureCache | None = None,
+        frames: Sequence[FlightFrame] = (),
     ) -> GCSSceneEngine:
-        """Load a UTM GeoTIFF, tile it, and build FAISS descriptor indexes on the fly."""
+        """Load a UTM GeoTIFF, tile it, and index DINOv2 features, cached or computed now.
+
+        With ``frames``, queries are real UAV photos instead of crops rendered from the map.
+        """
         image, raw_transform, epsg = load_utm_map(str(map_path))
         transform = (
             float(raw_transform[0]),
@@ -519,6 +600,7 @@ class GCSSceneEngine:
             split=split,
             seed=seed,
             vlad_model_path=vlad_model_path,
+            feature_cache=feature_cache,
         )
         return cls(
             name=map_path.stem,
@@ -535,6 +617,7 @@ class GCSSceneEngine:
             artifacts_dir=artifacts_dir,
             split=split,
             source_id=source_id,
+            frames=frames,
         )
 
     @classmethod
@@ -600,6 +683,28 @@ class GCSSceneEngine:
         max_row = max(h - margin_px, h * 0.75)
         return min_col, max_col, min_row, max_row
 
+    def load_frame(self, frame: FlightFrame) -> QuerySample:
+        """Load a real UAV photo with its recorded pose."""
+        return QuerySample(
+            image=frame.load_image(max_side=REAL_FRAME_MAX_SIDE),
+            x=frame.x,
+            y=frame.y,
+            heading_deg=frame.heading_deg,
+            altitude_m=frame.altitude_m,
+            footprint_m=frame.footprint_m,
+            frame_id=frame.frame_id,
+        )
+
+    def _pick_frame(
+        self, map_col: float | None, map_row: float | None, rng: np.random.Generator
+    ) -> FlightFrame:
+        """Return the frame nearest to a map pixel, or a random one."""
+        if map_col is None or map_row is None:
+            return self.frames[int(rng.integers(len(self.frames)))]
+        a, _b, c, _d, e, f = self.transform
+        x, y = a * map_col + c, e * map_row + f
+        return min(self.frames, key=lambda frame: math.hypot(frame.x - x, frame.y - y))
+
     def localize_at(
         self,
         *,
@@ -633,7 +738,11 @@ class GCSSceneEngine:
         local_matcher: LocalMatcher | None = None,
         dense_matcher: DenseMatcher | None = None,
     ) -> LocalizationPayload:
-        """Render a nadir UAV query frame and run Stages 1-5 localization live."""
+        """Run Stages 1-5 on a frame rendered from the map, or on a real UAV photo.
+
+        In scenes with real frames, the photo nearest to ``map_col``/``map_row`` (or a random
+        one) is used with its recorded heading, and ``heading_deg`` is ignored.
+        """
         if descriptor not in self.tile_descriptors:
             available = ", ".join(self.tile_descriptors)
             raise ValueError(f"Unknown descriptor {descriptor!r}; available: {available}")
@@ -675,22 +784,29 @@ class GCSSceneEngine:
 
         self._query_counter += 1
         rng = np.random.default_rng(self._query_counter if seed is None else seed)
-        min_col, max_col, min_row, max_row = self._safe_bounds_px()
-
-        if map_col is None or map_row is None:
-            col = float(rng.uniform(min_col, max_col))
-            row = float(rng.uniform(min_row, max_row))
+        frame: FlightFrame | None = None
+        if self.frames:
+            frame = self._pick_frame(map_col, map_row, rng)
+            east, north, true_heading = frame.x, frame.y, frame.heading_deg
+            true_altitude_m, frame_footprint_m = frame.altitude_m, frame.footprint_m
         else:
-            col = float(np.clip(map_col, min_col, max_col))
-            row = float(np.clip(map_row, min_row, max_row))
-
-        true_heading = (
-            float(rng.uniform(0.0, 360.0)) if heading_deg is None else float(heading_deg) % 360.0
-        )
-
-        a, _b, c, _d, e, f = self.transform
-        east = a * col + c
-        north = e * row + f
+            min_col, max_col, min_row, max_row = self._safe_bounds_px()
+            if map_col is None or map_row is None:
+                col = float(rng.uniform(min_col, max_col))
+                row = float(rng.uniform(min_row, max_row))
+            else:
+                col = float(np.clip(map_col, min_col, max_col))
+                row = float(np.clip(map_row, min_row, max_row))
+            true_heading = (
+                float(rng.uniform(0.0, 360.0))
+                if heading_deg is None
+                else float(heading_deg) % 360.0
+            )
+            a, _b, c, _d, e, f = self.transform
+            east = a * col + c
+            north = e * row + f
+            true_altitude_m, frame_footprint_m = self.altitude_m, self.footprint_m
+        frame_id = frame.frame_id if frame is not None else None
 
         t0 = time.perf_counter()
 
@@ -709,7 +825,7 @@ class GCSSceneEngine:
                 effective_search_radius_m=effective_search_radius_m,
                 heading_deg=None,
                 ground_truth_heading_deg=true_heading,
-                altitude_m=self.altitude_m,
+                altitude_m=true_altitude_m,
                 confidence=0.0,
                 error_radius_m=None,
                 horizontal_error_m=None,
@@ -717,6 +833,7 @@ class GCSSceneEngine:
                 descriptor=descriptor,
                 status="no reliable position found",
                 packet_dropped=True,
+                frame_id=frame_id,
                 perturbation_strip=None,
                 stage3=None,
                 stage4=None,
@@ -729,14 +846,18 @@ class GCSSceneEngine:
                 },
             )
 
-        raw_frame = render_georeferenced_frame(
-            self.map_image,
-            self.transform,
-            east,
-            north,
-            true_heading,
-            self.footprint_m,
-            size=224,
+        raw_frame = (
+            self.load_frame(frame).image
+            if frame is not None
+            else render_georeferenced_frame(
+                self.map_image,
+                self.transform,
+                east,
+                north,
+                true_heading,
+                self.footprint_m,
+                size=224,
+            )
         )
 
         # Geometric tilt and optical blur perturbations (before noise and north-alignment).
@@ -753,7 +874,7 @@ class GCSSceneEngine:
                 motion_blur_length_px(
                     speed_mps,
                     exposure_s,
-                    self.footprint_m / raw_frame.shape[1],
+                    frame_footprint_m / raw_frame.shape[1],
                 )
                 if speed_mps > 0.0
                 else 0.0
@@ -780,14 +901,14 @@ class GCSSceneEngine:
         sign = float(rng.choice([-1.0, 1.0])) if heading_error_deg != 0 else 1.0
         telemetry_heading = (true_heading + sign * abs(heading_error_deg)) % 360.0
         if altitude_error_m != 0.0:
-            telemetry_alt = max(1.0, self.altitude_m + altitude_error_m)
+            telemetry_alt = max(1.0, true_altitude_m + altitude_error_m)
             aligned_u8 = preprocess_query(
                 query_u8,
                 telemetry_heading,
                 altitude_m=telemetry_alt,
                 fov_deg=self.fov_deg,
                 tile_resolution_m=abs(self.transform[0]),
-                output_size=query_u8.shape[0],
+                output_size=(query_u8.shape[0], query_u8.shape[1]),
             )
         else:
             aligned_u8 = preprocess_query(query_u8, telemetry_heading)
@@ -985,7 +1106,7 @@ class GCSSceneEngine:
                 effective_search_radius_m=effective_search_radius_m,
                 heading_deg=None,
                 ground_truth_heading_deg=true_heading,
-                altitude_m=self.altitude_m,
+                altitude_m=true_altitude_m,
                 confidence=0.0,
                 error_radius_m=None,
                 horizontal_error_m=None,
@@ -993,6 +1114,7 @@ class GCSSceneEngine:
                 descriptor=descriptor,
                 status=status,
                 packet_dropped=False,
+                frame_id=frame_id,
                 perturbation_strip=strip,
                 stage3=stage3_summary,
                 stage4=stage4_summary,
@@ -1034,7 +1156,7 @@ class GCSSceneEngine:
             horizontal_error_m: float | None = None
             error_radius_m: float | None = None
             est_heading: float | None = None
-            est_altitude_m: float | None = self.altitude_m
+            est_altitude_m: float | None = true_altitude_m
         else:
             status = "ok"
             if pose_estimate is not None:
@@ -1044,7 +1166,7 @@ class GCSSceneEngine:
             else:
                 predicted_xy = (top1.x, top1.y)
                 est_heading = telemetry_heading
-                est_altitude_m = self.altitude_m
+                est_altitude_m = true_altitude_m
             horizontal_error_m = float(math.hypot(predicted_xy[0] - east, predicted_xy[1] - north))
             # Stage 5 preview radius (will be replaced by validation-calibrated 90% curve).
             error_radius_m = float(self.footprint_m * (0.35 + 0.65 * (1.0 - confidence)))
@@ -1078,6 +1200,7 @@ class GCSSceneEngine:
             descriptor=descriptor,
             status=status,
             packet_dropped=False,
+            frame_id=frame_id,
             perturbation_strip=strip,
             stage3=stage3_summary,
             stage4=stage4_summary,

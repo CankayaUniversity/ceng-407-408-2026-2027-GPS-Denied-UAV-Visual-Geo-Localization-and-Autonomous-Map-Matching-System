@@ -149,9 +149,10 @@ class LocalizationPayload:
     stage3: dict[str, Any] | None = None
     stage4: dict[str, Any] | None = None
     stage5: dict[str, Any] | None = None
+    frame_id: str | None = None  # set only for real UAV frames
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "query": self.query,
             "north_aligned": self.north_aligned,
             "top_k_tiles": [t.to_dict() for t in self.top_k_tiles],
@@ -181,6 +182,9 @@ class LocalizationPayload:
             "stage4": self.stage4,
             "stage5": self.stage5,
         }
+        if self.frame_id is not None:
+            payload["frame_id"] = self.frame_id
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> LocalizationPayload:
@@ -233,6 +237,7 @@ class LocalizationPayload:
             stage3=dict(raw_stage3) if isinstance(raw_stage3, dict) else None,
             stage4=dict(raw_stage4) if isinstance(raw_stage4, dict) else None,
             stage5=dict(raw_stage5) if isinstance(raw_stage5, dict) else None,
+            frame_id=str(data["frame_id"]) if data.get("frame_id") is not None else None,
         )
 
 

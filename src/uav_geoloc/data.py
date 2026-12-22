@@ -65,9 +65,15 @@ def latlon_to_utm(lat: float, lon: float, epsg: int | None = None) -> tuple[floa
     return float(xs[0]), float(ys[0]), target_epsg
 
 
-def read_rgb_image(path: Path) -> np.ndarray:
-    """Read an RGB image file (PNG, JPEG, GeoTIFF) as an ``HxWx3 uint8`` array."""
+def read_rgb_image(path: Path, *, max_side: int | None = None) -> np.ndarray:
+    """Read an RGB image file (PNG, JPEG, GeoTIFF) as an ``HxWx3 uint8`` array.
+
+    With ``max_side``, larger images are reduced while reading so their longest side fits.
+    """
+    if max_side is not None and max_side < 1:
+        raise ValueError(f"max_side must be positive, got {max_side!r}")
     import rasterio
+    from rasterio.enums import Resampling
     from rasterio.errors import NotGeoreferencedWarning
 
     if not path.is_file():
@@ -80,7 +86,15 @@ def read_rgb_image(path: Path) -> np.ndarray:
         with rasterio.open(path) as src:
             if src.count < 3:
                 raise ValueError(f"Expected an RGB image with >=3 bands, got {src.count}: {path}")
-            data = src.read([1, 2, 3])
+            longest = max(src.height, src.width)
+            if max_side is not None and longest > max_side:
+                height = max(1, round(src.height * max_side / longest))
+                width = max(1, round(src.width * max_side / longest))
+                data = src.read(
+                    [1, 2, 3], out_shape=(3, height, width), resampling=Resampling.average
+                )
+            else:
+                data = src.read([1, 2, 3])
     image = np.moveaxis(data, 0, -1)
     if image.dtype != np.uint8:
         image = np.clip(np.rint(image), 0, 255).astype(np.uint8)
@@ -197,9 +211,9 @@ class FlightFrame:
         """Ground width in metres seen by the nadir camera at this frame's altitude."""
         return ground_footprint_m(self.altitude_m, self.camera.fov_deg)
 
-    def load_image(self) -> np.ndarray:
-        """Read and return this frame's RGB image array (``HxWx3 uint8``)."""
-        return read_rgb_image(self.image_path)
+    def load_image(self, *, max_side: int | None = None) -> np.ndarray:
+        """Read this frame's RGB image (``HxWx3 uint8``), optionally reduced to ``max_side``."""
+        return read_rgb_image(self.image_path, max_side=max_side)
 
 
 @dataclass(frozen=True)
