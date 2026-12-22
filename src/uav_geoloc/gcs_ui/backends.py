@@ -26,6 +26,77 @@ class BackendError(RuntimeError):
         self.status_code = status_code
 
 
+def clean_base_url(base_url: str) -> str:
+    """Validate a remote server's address and drop a trailing slash."""
+    cleaned = base_url.strip().rstrip("/")
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(
+            f"Remote backend URL must use http:// or https:// with a host, got {base_url!r}"
+        )
+    return cleaned
+
+
+def request_json(
+    base_url: str,
+    method: str,
+    path: str,
+    data: bytes | None,
+    *,
+    headers: dict[str, str],
+    timeout_s: float,
+    name: str,
+) -> dict[str, Any]:
+    """Send a request and return its JSON object, or raise ``BackendError`` with a status code."""
+    req = urllib.request.Request(
+        f"{base_url}{path}",
+        data=data,
+        # Cloudflare tunnels may refuse urllib's default user agent.
+        headers={"User-Agent": "uav-geoloc", **headers},
+        method=method.upper(),
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.reason
+        try:
+            err_body = exc.read()
+            parsed_err = json.loads(err_body.decode("utf-8"))
+            if isinstance(parsed_err, dict) and "error" in parsed_err:
+                detail = str(parsed_err["error"])
+        except Exception:
+            pass
+        raise BackendError(
+            f"{name} {method} {path} failed with HTTP {exc.code}: {detail}",
+            status_code=int(exc.code),
+        ) from exc
+    except (TimeoutError, urllib.error.URLError) as exc:
+        is_timeout = isinstance(exc, TimeoutError) or (
+            isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError)
+        )
+        status = 504 if is_timeout else 502
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        raise BackendError(
+            f"{name} {method} {path} unreachable: {reason}",
+            status_code=status,
+        ) from exc
+
+    try:
+        decoded = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BackendError(
+            f"{name} {method} {path} returned invalid JSON: {exc}",
+            status_code=502,
+        ) from exc
+    if not isinstance(decoded, dict):
+        raise BackendError(
+            f"{name} {method} {path} returned non-object JSON payload",
+            status_code=502,
+        )
+    return decoded
+
+
 def _detect_local_device() -> str:
     try:
         import torch
@@ -231,12 +302,7 @@ class RemoteHTTPBackend:
         token: str | None = None,
         timeout_s: float = 60.0,
     ) -> None:
-        cleaned = base_url.strip().rstrip("/")
-        parsed = urllib.parse.urlparse(cleaned)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            raise ValueError(
-                f"Remote backend URL must use http:// or https:// with a host, got {base_url!r}"
-            )
+        cleaned = clean_base_url(base_url)
         if timeout_s <= 0:
             raise ValueError(f"timeout_s must be positive, got {timeout_s!r}")
 
@@ -263,54 +329,15 @@ class RemoteHTTPBackend:
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        url = f"{self.base_url}{path}"
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(
-            url,
-            data=data,
-            headers=self._headers(has_body=data is not None),
-            method=method.upper(),
+        return request_json(
+            self.base_url,
+            method,
+            path,
+            json.dumps(payload).encode("utf-8") if payload is not None else None,
+            headers=self._headers(has_body=payload is not None),
+            timeout_s=self.timeout_s,
+            name="Remote backend",
         )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                raw = resp.read()
-        except urllib.error.HTTPError as exc:
-            detail = exc.reason
-            try:
-                err_body = exc.read()
-                parsed_err = json.loads(err_body.decode("utf-8"))
-                if isinstance(parsed_err, dict) and "error" in parsed_err:
-                    detail = str(parsed_err["error"])
-            except Exception:
-                pass
-            raise BackendError(
-                f"Remote backend {method} {path} failed with HTTP {exc.code}: {detail}",
-                status_code=int(exc.code),
-            ) from exc
-        except (TimeoutError, urllib.error.URLError) as exc:
-            is_timeout = isinstance(exc, TimeoutError) or (
-                isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError)
-            )
-            status = 504 if is_timeout else 502
-            reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-            raise BackendError(
-                f"Remote backend {method} {path} unreachable: {reason}",
-                status_code=status,
-            ) from exc
-
-        try:
-            decoded = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise BackendError(
-                f"Remote backend {method} {path} returned invalid JSON: {exc}",
-                status_code=502,
-            ) from exc
-        if not isinstance(decoded, dict):
-            raise BackendError(
-                f"Remote backend {method} {path} returned non-object JSON payload",
-                status_code=502,
-            )
-        return decoded
 
     def backend_info(self) -> dict[str, Any]:
         """Fetch remote backend metadata and report ``remote_colab`` proxy mode."""
@@ -343,6 +370,10 @@ class RemoteHTTPBackend:
     def state(self) -> dict[str, Any]:
         """Proxy ``GET /api/state`` to the remote Colab backend."""
         return self._request_json("GET", "/api/state")
+
+    def forward(self, method: str, path: str, payload: dict[str, Any] | None) -> dict[str, Any]:
+        """Send any other API request to the remote Colab backend."""
+        return self._request_json(method, path, payload=payload)
 
     def list_artifacts(self) -> list[dict[str, Any]]:
         """Proxy ``GET /api/artifacts`` to the remote Colab backend."""

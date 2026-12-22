@@ -152,7 +152,7 @@ def _serialize_curve(curve: Sequence[CoverageAccuracyPoint]) -> list[dict[str, A
 
 
 def _sweep_samples(
-    engine: GCSSceneEngine, num_frames: int, rng: np.random.Generator
+    engine: GCSSceneEngine, num_frames: int, rng: np.random.Generator, size: int = 224
 ) -> list[QuerySample]:
     """Draw seeded query frames: real UAV photos if the scene has them, else map crops."""
     if engine.frames:
@@ -167,7 +167,13 @@ def _sweep_samples(
         north = e * float(rng.uniform(min_row, max_row)) + f
         heading = float(rng.uniform(0.0, 360.0))
         image = render_georeferenced_frame(
-            engine.query_image, engine.transform, east, north, heading, engine.footprint_m, size=224
+            engine.query_image,
+            engine.transform,
+            east,
+            north,
+            heading,
+            engine.footprint_m,
+            size=size,
         )
         samples.append(
             QuerySample(image, east, north, heading, engine.altitude_m, engine.footprint_m)
