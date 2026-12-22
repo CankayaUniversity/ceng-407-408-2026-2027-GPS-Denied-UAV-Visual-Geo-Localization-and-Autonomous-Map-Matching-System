@@ -133,6 +133,7 @@ def run_baseline_experiment(
         "dataset": scene.name,
         "split": scene.split,
         "epsg": scene.epsg,
+        "scene": scene.metadata,
         "seed": cfg.seed,
         "baseline": {"spec": asdict(adapter.spec), "options": options},
         "config": config,

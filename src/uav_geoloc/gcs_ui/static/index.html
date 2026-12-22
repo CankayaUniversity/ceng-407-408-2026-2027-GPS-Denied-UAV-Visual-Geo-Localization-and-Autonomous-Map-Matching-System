@@ -750,6 +750,25 @@
           <input id="ctrl-features-path" type="text" placeholder="data/tiles.npz" style="width:150px;" />
         </div>
       </div>
+      <div class="source-params hidden" id="source-params-swiss">
+        <div class="source-group">
+          <label for="ctrl-swiss-area">Area</label>
+          <select id="ctrl-swiss-area" name="swiss_area">
+            <option value="">Local file</option>
+          </select>
+        </div>
+        <div class="source-group hidden" id="swiss-position">
+          <label for="ctrl-swiss-lat">Lat / Lon / Size m</label>
+          <input id="ctrl-swiss-lat" type="number" step="any" placeholder="46.948" style="width:80px;min-width:80px;" />
+          <input id="ctrl-swiss-lon" type="number" step="any" placeholder="7.440" aria-label="Longitude" style="width:80px;min-width:80px;" />
+          <input id="ctrl-swiss-size" type="number" min="300" max="3000" step="100" value="1000" aria-label="Size in metres" style="width:70px;min-width:70px;" />
+        </div>
+        <div class="source-group hidden" id="swiss-years">
+          <label for="ctrl-swiss-map-year">Map / frame year</label>
+          <input id="ctrl-swiss-map-year" type="number" min="2017" step="1" style="width:66px;min-width:66px;" />
+          <input id="ctrl-swiss-query-year" type="number" min="2017" step="1" aria-label="Frame year" style="width:66px;min-width:66px;" />
+        </div>
+      </div>
       <div class="source-params hidden" id="source-params-visloc">
         <div class="source-group">
           <label for="ctrl-query-frames">Query frames</label>
@@ -1948,6 +1967,7 @@
       $("source-params-synthetic").classList.toggle("hidden", id !== "synthetic");
       $("source-params-geotiff").classList.toggle("hidden", id !== "custom_geotiff");
       $("source-params-visloc").classList.toggle("hidden", id !== "uav_visloc");
+      $("source-params-swiss").classList.toggle("hidden", id !== "swissimage");
       $("source-error").classList.add("hidden");
 
       if (!src) {
@@ -1964,6 +1984,40 @@
           splitSel.appendChild(opt);
         }
         if (src.splits.includes(cur)) splitSel.value = cur;
+      }
+      updateSwissAreas();
+    }
+
+    function swissAreas() {
+      const src = state.sources.find((s) => s.id === "swissimage");
+      return (src && src.areas) || [];
+    }
+
+    function updateSwissAreas() {
+      const sel = $("ctrl-swiss-area");
+      const cur = sel.value;
+      const split = $("ctrl-source-split").value;
+      const ids = swissAreas().filter((a) => a.split === split).map((a) => [a.id, a.id]);
+      const options = [["", "Local file"], ...ids, ["position", "By position"]];
+      sel.innerHTML = "";
+      for (const [value, label] of options) {
+        const opt = document.createElement("option");
+        opt.value = value;
+        opt.textContent = label;
+        sel.appendChild(opt);
+      }
+      sel.value = options.some(([value]) => value === cur) ? cur : "";
+      updateSwissFields();
+    }
+
+    function updateSwissFields() {
+      const value = $("ctrl-swiss-area").value;
+      $("swiss-position").classList.toggle("hidden", value !== "position");
+      $("swiss-years").classList.toggle("hidden", value === "");
+      const area = swissAreas().find((a) => a.id === value);
+      if (area) {
+        $("ctrl-swiss-map-year").value = area.map_year;
+        $("ctrl-swiss-query-year").value = area.query_year;
       }
     }
 
@@ -1991,12 +2045,9 @@
       }
     }
 
-    async function loadSelectedScene() {
-      if (state.mode !== "live") return;
+    function collectSceneParams() {
       const source = $("ctrl-source").value;
-      const split = $("ctrl-source-split").value;
-      const useStub = $("ctrl-source-stub").checked;
-      const params = { split };
+      const params = { split: $("ctrl-source-split").value };
       if (source === "synthetic") {
         params.map_size = Number($("ctrl-map-size").value || 900);
         params.altitude_m = Number($("ctrl-altitude").value || 80);
@@ -2004,11 +2055,32 @@
       } else if (source === "custom_geotiff") {
         params.map_path = $("ctrl-map-path").value.trim();
         params.features_path = $("ctrl-features-path").value.trim();
+      } else if (source === "swissimage" && $("ctrl-swiss-area").value) {
+        const areaId = $("ctrl-swiss-area").value;
+        params.area = {
+          map_year: $("ctrl-swiss-map-year").value,
+          query_year: $("ctrl-swiss-query-year").value,
+        };
+        if (areaId === "position") {
+          params.area.lat = $("ctrl-swiss-lat").value;
+          params.area.lon = $("ctrl-swiss-lon").value;
+          params.area.size_m = $("ctrl-swiss-size").value;
+        } else {
+          params.area.id = areaId;
+        }
       } else if (source === "uav_visloc") {
         params.query_frames = $("ctrl-query-frames").value;
         const region = $("ctrl-region-id").value.trim();
         if (region) params.region_id = region;
       }
+      return params;
+    }
+
+    async function loadSelectedScene() {
+      if (state.mode !== "live") return;
+      const source = $("ctrl-source").value;
+      const useStub = $("ctrl-source-stub").checked;
+      const params = collectSceneParams();
 
       const btn = $("btn-load-scene");
       const errEl = $("source-error");
@@ -2391,6 +2463,7 @@
         ...collectInspectorParams(state.lastPoint, state.lastHeading),
         source: $("ctrl-source").value,
         split: $("ctrl-source-split").value,
+        area: collectSceneParams().area,
         num_frames: Number($("sweep-num-frames").value || 20),
         seed: Number($("sweep-seed").value || 0),
         descriptors: [...document.querySelectorAll("input[name='sweep_descriptors']:checked")]
@@ -2588,6 +2661,8 @@
     $("tab-sweep").addEventListener("click", () => switchTab("sweep"));
 
     $("ctrl-source").addEventListener("change", updateSourceHint);
+    $("ctrl-source-split").addEventListener("change", updateSwissAreas);
+    $("ctrl-swiss-area").addEventListener("change", updateSwissFields);
     $("btn-load-scene").addEventListener("click", loadSelectedScene);
 
     $("map-stage").addEventListener("click", (ev) => {

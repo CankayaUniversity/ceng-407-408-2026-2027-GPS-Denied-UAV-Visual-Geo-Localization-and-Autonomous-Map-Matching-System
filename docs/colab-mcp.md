@@ -193,6 +193,33 @@ passed, which is for final evaluation only.
 
 ---
 
+### SWISSIMAGE by Position
+
+SWISSIMAGE is far too large to store, so areas are pulled on first use from swisstopo's public API
+(no account needed) and saved under `data/swissimage/<split>/`. With `UAV_GEOLOC_DATA_DIR` on the
+mounted Drive, each area is pulled only once.
+
+```yaml
+dataset:
+  name: swissimage
+  split: dev
+  resolution_m: 0.25
+  area:
+    id: bern_city          # from configs/swissimage_areas.yaml
+    # or a free position:
+    # lat: 46.948
+    # lon: 7.440
+    # size_m: 1000
+    # map_year: 2021       # survey used as the reference map
+    # query_year: 2024     # survey the UAV frames are rendered from
+```
+
+Use different years for map and frames: frames cut from the map itself are unrealistically easy.
+Positions overlapping an area of another split are refused. A 1 km square at 0.25 m per pixel takes
+about 40 MB per year. In the GUI, select the SWISSIMAGE source and then an area or "By position".
+
+---
+
 ## Running Reproducible Experiments on Colab
 
 Colab ships with a pre-installed, CUDA-matched `torch` + `numpy` stack. Reinstalling

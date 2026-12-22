@@ -1,0 +1,15 @@
+# SWISSIMAGE areas, pulled by position from swisstopo's public API (no files are tracked in Git).
+#
+# - Tune and calibrate on 'dev' and 'val' only. 'test' areas, and any position overlapping
+#   them, are refused unless test access is requested explicitly.
+# - The map comes from an older survey than the query frames, as in a real flight.
+# - lat/lon is the centre of a square with side size_m. Areas of different splits must not overlap.
+version: "1.0"
+areas:
+  - {id: bern_city, split: dev, terrain: urban, lat: 46.9480, lon: 7.4400, size_m: 2000, map_year: 2021, query_year: 2024}
+  - {id: emmental_farmland, split: dev, terrain: rural, lat: 46.9550, lon: 7.7900, size_m: 2000, map_year: 2021, query_year: 2024}
+  - {id: seeland_fields, split: dev, terrain: agricultural, lat: 47.0100, lon: 7.2000, size_m: 2000, map_year: 2021, query_year: 2024}
+  - {id: zurich_city, split: val, terrain: urban, lat: 47.3750, lon: 8.5350, size_m: 2000, map_year: 2022, query_year: 2025}
+  - {id: thurgau_farmland, split: val, terrain: agricultural, lat: 47.5700, lon: 9.0500, size_m: 2000, map_year: 2022, query_year: 2025}
+  - {id: lausanne_city, split: test, terrain: urban, lat: 46.5250, lon: 6.6350, size_m: 2000, map_year: 2020, query_year: 2023}
+  - {id: ticino_valley, split: test, terrain: mixed, lat: 46.2000, lon: 8.9900, size_m: 2000, map_year: 2021, query_year: 2024}

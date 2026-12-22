@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -36,6 +36,7 @@ class DatasetScene:
     tiles: list[Tile]
     queries: list[QueryFrame]
     footprint_m: float
+    metadata: dict[str, Any] = field(default_factory=dict)  # recorded in results.json
 
 
 class DatasetAdapter(Protocol):

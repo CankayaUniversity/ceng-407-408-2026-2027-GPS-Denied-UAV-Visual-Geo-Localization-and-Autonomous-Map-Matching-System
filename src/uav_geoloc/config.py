@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +101,47 @@ class ConditionConfig:
 
 
 @dataclass(frozen=True)
+class AreaConfig:
+    """A SWISSIMAGE area to pull: an ``id`` from the area manifest, or a position."""
+
+    id: str | None = None
+    lat: float | None = None
+    lon: float | None = None
+    size_m: float | None = None
+    map_year: int | None = None
+    query_year: int | None = None
+
+
+def parse_area(raw: Any) -> AreaConfig | None:
+    """Parse an optional ``area`` mapping; empty values count as not given."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("'area' must be a mapping")
+    given = {str(k): v for k, v in raw.items() if v is not None and v != ""}
+    unknown = set(given) - {f.name for f in fields(AreaConfig)}
+    if unknown:
+        raise ValueError(f"Unknown area fields: {sorted(unknown)}")
+    if not given:
+        return None
+
+    def number(key: str) -> float | None:
+        return float(given[key]) if key in given else None
+
+    def year(key: str) -> int | None:
+        return int(given[key]) if key in given else None
+
+    return AreaConfig(
+        id=str(given["id"]) if "id" in given else None,
+        lat=number("lat"),
+        lon=number("lon"),
+        size_m=number("size_m"),
+        map_year=year("map_year"),
+        query_year=year("query_year"),
+    )
+
+
+@dataclass(frozen=True)
 class DatasetConfig:
     """Dataset selection and camera/tiling parameters."""
 
@@ -114,6 +155,7 @@ class DatasetConfig:
     num_frames: int = 40
     frame_size: int = 224
     tile_overlap: float = 0.5
+    area: AreaConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -175,6 +217,7 @@ def load_experiment_config(path: Path) -> ExperimentConfig:
         num_frames=int(ds_raw.get("num_frames", 40)),
         frame_size=int(ds_raw.get("frame_size", 224)),
         tile_overlap=float(ds_raw.get("tile_overlap", 0.5)),
+        area=parse_area(ds_raw.get("area")),
     )
 
     ret_raw = raw.get("retrieval", {})

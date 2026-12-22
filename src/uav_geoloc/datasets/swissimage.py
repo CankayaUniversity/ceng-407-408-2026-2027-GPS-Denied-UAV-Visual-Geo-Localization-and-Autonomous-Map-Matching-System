@@ -1,13 +1,15 @@
-"""SWISSIMAGE (and generic UTM GeoTIFF) dataset adapter."""
+"""SWISSIMAGE (by position) and generic UTM GeoTIFF dataset adapter."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from uav_geoloc.config import DatasetConfig
 from uav_geoloc.datasets.base import DatasetScene, QueryFrame
+from uav_geoloc.datasets.swissimage_fetch import fetch_map_and_queries, resolve_area
 from uav_geoloc.maps import load_utm_map
 from uav_geoloc.synthetic import _offsets, sample
 from uav_geoloc.tiling import ground_footprint_m, make_tiles
@@ -44,12 +46,27 @@ def render_georeferenced_frame(
 class SwissImageDatasetAdapter:
     """Loads a UTM GeoTIFF (e.g. SWISSIMAGE orthophoto) and samples nadir query frames."""
 
-    def load(self, cfg: DatasetConfig, data_dir: Path, seed: int) -> DatasetScene:
-        if not cfg.map_path:
-            raise ValueError("swissimage dataset requires 'dataset.map_path' in config")
-
-        raw_path = Path(cfg.map_path)
-        map_file = raw_path if raw_path.is_absolute() else data_dir / raw_path
+    def load(
+        self,
+        cfg: DatasetConfig,
+        data_dir: Path,
+        seed: int,
+        *,
+        allow_test: bool = False,
+    ) -> DatasetScene:
+        metadata: dict[str, Any] = {}
+        query_file: Path | None = None
+        if cfg.area is not None:
+            if cfg.map_path:
+                raise ValueError("Set either 'dataset.map_path' or 'dataset.area', not both")
+            area = resolve_area(cfg.area, cfg.split, allow_test=allow_test)
+            fetched = fetch_map_and_queries(area, cfg.resolution_m, data_dir)
+            map_file, query_file, metadata = fetched.map_path, fetched.query_path, fetched.metadata
+        elif cfg.map_path:
+            raw_path = Path(cfg.map_path)
+            map_file = raw_path if raw_path.is_absolute() else data_dir / raw_path
+        else:
+            raise ValueError("swissimage dataset requires 'dataset.map_path' or 'dataset.area'")
         if not map_file.is_file():
             raise FileNotFoundError(
                 f"Map file not found: {map_file}. "
@@ -57,6 +74,8 @@ class SwissImageDatasetAdapter:
             )
 
         image, transform, epsg = load_utm_map(str(map_file))
+        # Areas of one position share a pixel grid, so poses carry over between survey years.
+        query_image = load_utm_map(str(query_file))[0] if query_file is not None else image
         a, _b, c, _d, e, f = transform
         metres_per_pixel = abs(a)
         footprint = ground_footprint_m(cfg.altitude_m, cfg.fov_deg)
@@ -84,7 +103,7 @@ class SwissImageDatasetAdapter:
         queries = [
             QueryFrame(
                 image=render_georeferenced_frame(
-                    image,
+                    query_image,
                     transform,
                     float(east),
                     float(north),
@@ -110,4 +129,5 @@ class SwissImageDatasetAdapter:
             tiles=tiles,
             queries=queries,
             footprint_m=footprint,
+            metadata=metadata,
         )

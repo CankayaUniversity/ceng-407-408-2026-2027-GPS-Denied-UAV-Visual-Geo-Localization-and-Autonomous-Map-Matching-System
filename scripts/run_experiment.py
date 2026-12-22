@@ -168,7 +168,7 @@ def run_experiment(
     cache_key = FeatureCacheKey(
         dataset=scene.name,
         split=scene.split,
-        map_path=cfg.dataset.map_path,
+        map_path=scene.metadata.get("map_path", cfg.dataset.map_path),
         model_name=cfg.retrieval.model_name,
         image_size=cfg.retrieval.image_size,
         tile_overlap=cfg.dataset.tile_overlap,
@@ -228,6 +228,7 @@ def run_experiment(
         "dataset": scene.name,
         "split": scene.split,
         "epsg": scene.epsg,
+        "scene": scene.metadata,
         "seed": cfg.seed,
         "feature_cache": {
             "enabled": feature_cache_dir is not None,
