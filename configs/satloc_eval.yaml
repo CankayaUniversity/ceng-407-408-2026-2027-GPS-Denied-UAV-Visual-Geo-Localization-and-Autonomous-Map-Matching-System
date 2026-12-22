@@ -1,0 +1,35 @@
+# Region manifest for SatLoc (Zhou et al., 2025), the independent generalization dataset.
+#
+# Raw imagery is NOT tracked in Git. Place it under ${UAV_GEOLOC_DATA_DIR}/satloc/, keeping the
+# folder names of https://github.com/ameth64/SatLoc.
+#
+# Evaluation rule: SatLoc is for the final evaluation only. Every region is in the 'test' split,
+# so loading it needs an explicit allow_test=True. Never tune on it.
+#
+# Not published by the authors, so not guessed here:
+# - bounds: null means "read them from the satellite map". Record the values once it is downloaded,
+#   and check that they do not overlap the UAV-VisLoc dev/val regions.
+# - heading and altitude: must be supplied in metadata_csv
+#   (filename, heading_deg, altitude_m[, timestamp_s]); see uav_geoloc/datasets/satloc.py.
+
+dataset: satloc
+version: "0.1"
+
+regions:
+  - id: traj01
+    split: test
+    terrain: mixed  # not published per flight; confirm from the imagery
+    description: First published flight, over the CS_Area1 map
+    bounds: null
+    camera:
+      # The paper gives an 84 deg, 24 mm-equivalent lens for the DJI Mavic Air 2. 84 deg is that
+      # lens's diagonal FOV; 76.2 deg is the matching horizontal FOV of a 16:9 frame. Confirm which
+      # camera flew this flight: some flights used a different one.
+      model: DJI Mavic Air 2
+      fov_deg: 76.2
+      image_width: 1920
+      image_height: 1080
+      modality: daytime_nadir_rgb
+    flight_dir: satloc/UAV Data/traj01
+    metadata_csv: satloc/UAV Data/traj01/telemetry.csv
+    satellite_map: satloc/Satellite Data/CS_Area1.tif
