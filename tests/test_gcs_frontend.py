@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
+
+import pytest
 
 from uav_geoloc.gcs_ui import (
     GCSSceneEngine,
@@ -13,6 +18,7 @@ from uav_geoloc.gcs_ui import (
     load_index_html,
     make_offline_stub_extractor,
 )
+from uav_geoloc.gcs_ui.jobs import _parse_condition
 
 VOID_TAGS = frozenset(
     {
@@ -497,3 +503,94 @@ def test_index_html_declares_toggleable_manipulation_cards() -> None:
         required.add(f"config-{key}")
     missing = sorted(required - ids)
     assert not missing, f"Missing manipulation toggle card IDs: {missing}"
+
+
+def test_script_is_valid_javascript(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed")
+    script = tmp_path / "index.js"
+    script.write_text(_parse_index()[1].scripts[0], encoding="utf-8")
+    result = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_every_element_used_by_the_script_exists() -> None:
+    _, parser = _parse_index()
+    used = set(re.findall(r"\$\(\"([\w-]+)\"\)", parser.scripts[0]))
+    assert len(used) > 100
+    assert sorted(used - set(parser.ids)) == []
+
+
+def test_head2head_tab_has_all_parts() -> None:
+    html, parser = _parse_index()
+    required = {
+        "tab-head2head",
+        "panel-head2head",
+        "h2h-method-a",
+        "h2h-method-b",
+        "h2h-status-a",
+        "h2h-status-b",
+        "h2h-cite-b",
+        "h2h-worker-url",
+        "h2h-worker-token",
+        "btn-h2h-connect",
+        "btn-h2h-disconnect",
+        "btn-h2h-export",
+        "btn-h2h-load",
+        "btn-h2h-random",
+        "btn-h2h-rerun",
+        "h2h-img-original",
+        "h2h-img-manipulated",
+        "h2h-svg-a",
+        "h2h-svg-b",
+        "h2h-combined",
+        "h2h-score-tbody",
+        "btn-h2h-sweep",
+        "h2h-batch-tbody",
+        "h2h-tests-tbody",
+    }
+    assert sorted(required - set(parser.ids)) == []
+    for endpoint in ("baselines", "colab", "compare", "sweep", "export-colab"):
+        assert f"/api/tab3/{endpoint}" in html
+    for text in (
+        "LOCAL READY",
+        "COLAB CONNECTED",
+        "COLAB ONLY",
+        "Horizontal Error",
+        "Heading Error",
+        "Altitude Error",
+        "Latency",
+        "90% Error Radius",
+        "Inliers",
+        "Stand-in models",
+        "head2head_comparison/1",
+    ):
+        assert text in html, text
+    # The token must not be readable on screen or kept by the browser.
+    token_input = re.search(r'<input id="h2h-worker-token"[^>]*>', html)
+    assert token_input is not None
+    assert 'type="password"' in token_input.group(0)
+    assert "localStorage" not in html
+
+
+def test_head2head_requests_are_accepted_by_the_server() -> None:
+    html, _ = _parse_index()
+    conditions = re.findall(r'name="h2h_conditions" value="([^"]+)"', html)
+    assert "ideal" in conditions
+    for name in conditions:
+        assert _parse_condition(name, 0).name == name
+
+    table = html[html.index("const H2H_PARAMS") : html.index("const H2H_COLORS")]
+    fields = re.findall(r'\["(\w+)", "(h2h-[\w-]+)", "([^"]*)"\]', table)
+    assert len(fields) == 14
+    engine = GCSSceneEngine.from_synthetic(map_size=300, extractor=make_offline_stub_extractor())
+    body = {name: float(clean) if clean else None for name, _, clean in fields}
+    options = {"descriptor": "gem", "local_matcher": "", "dense_matcher": "", "calibration": ""}
+    request = {**body, "method_a": "ours_cascaded", "method_b": "stub_baseline"}
+    payload = json.dumps({**request, "options_a": options, "seed": 1}).encode()
+    status, _, raw = dispatch_request(engine, "POST", "/api/tab3/compare", payload)
+    result = json.loads(raw)
+    assert status == 200, result
+    # The start values of the controls leave the frame unchanged.
+    assert result["original_image"] == result["manipulated_image"]
