@@ -37,14 +37,14 @@ from uav_geoloc.evaluation import (
     tost_paired_proportions,
     wilcoxon_signed_rank_test,
 )
-from uav_geoloc.gcs_ui.engine import GCSSceneEngine
+from uav_geoloc.gcs_ui.engine import GCSSceneEngine, QuerySample
 from uav_geoloc.perturbations import (
     apply_gaussian_blur,
     apply_motion_blur,
     apply_tilt_perturbation,
     motion_blur_length_px,
 )
-from uav_geoloc.retrieval import TileRetriever, compute_retrieval_recall
+from uav_geoloc.retrieval import TileRetriever, compute_retrieval_recall, preprocess_query
 from uav_geoloc.synthetic import align_north
 
 _DEFAULT_SWEEP_CONDITIONS: tuple[dict[str, Any], ...] = (
@@ -150,6 +150,30 @@ def _serialize_curve(curve: Sequence[CoverageAccuracyPoint]) -> list[dict[str, A
     return [_json_safe(asdict(pt)) for pt in curve]
 
 
+def _sweep_samples(
+    engine: GCSSceneEngine, num_frames: int, rng: np.random.Generator
+) -> list[QuerySample]:
+    """Draw seeded query frames: real UAV photos if the scene has them, else map crops."""
+    if engine.frames:
+        count = min(num_frames, len(engine.frames))
+        chosen = sorted(rng.choice(len(engine.frames), size=count, replace=False))
+        return [engine.load_frame(engine.frames[i]) for i in chosen]
+    min_col, max_col, min_row, max_row = engine._safe_bounds_px()
+    a, _b, c, _d, e, f = engine.transform
+    samples: list[QuerySample] = []
+    for _ in range(num_frames):
+        east = a * float(rng.uniform(min_col, max_col)) + c
+        north = e * float(rng.uniform(min_row, max_row)) + f
+        heading = float(rng.uniform(0.0, 360.0))
+        image = render_georeferenced_frame(
+            engine.map_image, engine.transform, east, north, heading, engine.footprint_m, size=224
+        )
+        samples.append(
+            QuerySample(image, east, north, heading, engine.altitude_m, engine.footprint_m)
+        )
+    return samples
+
+
 def _run_sweep_evaluation(
     engine: GCSSceneEngine,
     *,
@@ -164,20 +188,11 @@ def _run_sweep_evaluation(
     on_progress: ProgressCallback,
 ) -> dict[str, Any]:
     """Execute a seeded multi-condition retrieval sweep and compute evaluation metrics."""
-    min_col, max_col, min_row, max_row = engine._safe_bounds_px()
-    a, _b, c, _d, e, f = engine.transform
     base_rng = np.random.default_rng(seed)
+    samples = _sweep_samples(engine, num_frames, base_rng)
+    num_frames = len(samples)
 
-    sample_poses: list[tuple[float, float, float]] = []
-    for _ in range(num_frames):
-        col = float(base_rng.uniform(min_col, max_col))
-        row = float(base_rng.uniform(min_row, max_row))
-        east = a * col + c
-        north = e * row + f
-        heading = float(base_rng.uniform(0.0, 360.0))
-        sample_poses.append((east, north, heading))
-
-    truth_xy = np.array([(east, north) for east, north, _ in sample_poses], dtype=np.float64)
+    truth_xy = np.array([(s.x, s.y) for s in samples], dtype=np.float64)
     hit_radius_m = engine.footprint_m / 2.0
     retriever = TileRetriever.from_descriptors(
         {k: engine.tile_descriptors[k] for k in descriptors},
@@ -202,18 +217,10 @@ def _run_sweep_evaluation(
         priors: list[tuple[float, float] | None] = []
         frame_runtimes: list[float] = []
 
-        for east, north, true_heading in sample_poses:
+        for sample in samples:
             t0 = time.perf_counter()
-            raw = render_georeferenced_frame(
-                engine.map_image,
-                engine.transform,
-                east,
-                north,
-                true_heading,
-                engine.footprint_m,
-                size=224,
-            )
-            base_img = raw
+            east, north, true_heading = sample.x, sample.y, sample.heading_deg
+            base_img = sample.image
             if cond.pitch_deg != 0.0 or cond.roll_deg != 0.0:
                 base_img = apply_tilt_perturbation(
                     base_img,
@@ -224,7 +231,7 @@ def _run_sweep_evaluation(
             if cond.motion_blur_px > 0.0:
                 motion_px = cond.motion_blur_px
             elif cond.speed_mps > 0.0:
-                query_mpp = engine.footprint_m / base_img.shape[1]
+                query_mpp = sample.footprint_m / base_img.shape[1]
                 motion_px = motion_blur_length_px(cond.speed_mps, cond.exposure_s, query_mpp)
             else:
                 motion_px = 0.0
@@ -242,7 +249,10 @@ def _run_sweep_evaluation(
 
             sign = float(local.choice([-1.0, 1.0])) if cond.heading_error_deg != 0.0 else 1.0
             telemetry_heading = (true_heading + sign * abs(cond.heading_error_deg)) % 360.0
-            aligned = align_north(query_u8, telemetry_heading)
+            if sample.frame_id is None:
+                aligned = align_north(query_u8, telemetry_heading)
+            else:  # real photos need not be square
+                aligned = preprocess_query(query_u8, telemetry_heading)
 
             if cond.search_radius_m is not None and cond.search_radius_m > 0.0:
                 angle = float(local.uniform(0.0, 2.0 * math.pi))
@@ -278,17 +288,19 @@ def _run_sweep_evaluation(
             per_frame_success_25m: list[int] = []
 
             for i, matches in enumerate(matches_batch):
-                east, north, true_heading = sample_poses[i]
+                sample = samples[i]
+                east, north, true_heading = sample.x, sample.y, sample.heading_deg
+                name = sample.frame_id if sample.frame_id is not None else str(i)
                 tel_heading = telemetry_headings[i]
                 runtime_s = frame_runtimes[i] + extract_per_frame
                 if not matches:
                     rec = FrameEvaluationRecord(
-                        frame_id=f"{cond.name}:{desc}:{i}",
+                        frame_id=f"{cond.name}:{desc}:{name}",
                         flight_id=engine.name,
                         truth_x=east,
                         truth_y=north,
                         truth_heading_deg=true_heading,
-                        truth_altitude_m=engine.altitude_m,
+                        truth_altitude_m=sample.altitude_m,
                         confidence=0.0,
                         runtime_s=runtime_s,
                         condition=cond.name,
@@ -309,12 +321,12 @@ def _run_sweep_evaluation(
                 hit_top1 = top1_dist <= hit_radius_m
                 if confidence < confidence_threshold:
                     rec = FrameEvaluationRecord(
-                        frame_id=f"{cond.name}:{desc}:{i}",
+                        frame_id=f"{cond.name}:{desc}:{name}",
                         flight_id=engine.name,
                         truth_x=east,
                         truth_y=north,
                         truth_heading_deg=true_heading,
-                        truth_altitude_m=engine.altitude_m,
+                        truth_altitude_m=sample.altitude_m,
                         confidence=confidence,
                         runtime_s=runtime_s,
                         condition=cond.name,
@@ -326,16 +338,16 @@ def _run_sweep_evaluation(
                 else:
                     error_radius_m = float(engine.footprint_m * (0.35 + 0.65 * (1.0 - confidence)))
                     rec = FrameEvaluationRecord(
-                        frame_id=f"{cond.name}:{desc}:{i}",
+                        frame_id=f"{cond.name}:{desc}:{name}",
                         flight_id=engine.name,
                         truth_x=east,
                         truth_y=north,
                         truth_heading_deg=true_heading,
-                        truth_altitude_m=engine.altitude_m,
+                        truth_altitude_m=sample.altitude_m,
                         pred_x=top1.tile.x,
                         pred_y=top1.tile.y,
                         pred_heading_deg=tel_heading,
-                        pred_altitude_m=engine.altitude_m,
+                        pred_altitude_m=sample.altitude_m,
                         confidence=confidence,
                         error_radius_m=error_radius_m,
                         runtime_s=runtime_s,

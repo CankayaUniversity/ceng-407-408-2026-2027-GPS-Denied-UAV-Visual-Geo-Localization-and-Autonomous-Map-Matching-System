@@ -125,6 +125,7 @@ def main() -> None:
         registry = DataSourceRegistry(
             data_dir=paths.data_dir,
             artifacts_dir=paths.artifacts_dir,
+            cache_dir=paths.cache_dir,
         )
         backend = LocalBackend(engine, registry=registry, allow_test=args.allow_test)
         server = create_gcs_server(engine, host=args.host, port=args.port, backend=backend)
