@@ -23,8 +23,10 @@ def _discover_geotiffs(data_dir: Path) -> list[Path]:
     if not data_dir.is_dir():
         return []
     found: list[Path] = []
-    for pattern in ("*.tif", "*.tiff", "swissimage/*.tif", "swissimage/*.tiff"):
-        found.extend(sorted(data_dir.glob(pattern)))
+    # swissimage/test is left out on purpose: held-out maps must not be offered as defaults.
+    for folder in ("", "swissimage/", "swissimage/dev/", "swissimage/val/"):
+        for pattern in ("*.tif", "*.tiff"):
+            found.extend(sorted(data_dir.glob(folder + pattern)))
     seen: set[Path] = set()
     unique: list[Path] = []
     for path in found:
