@@ -131,7 +131,7 @@ def run_experiment(
             "fit on 'dev' first and set retrieval.vlad_model_path"
         )
 
-    scene = load_dataset(cfg.dataset, data_dir=data_dir, seed=cfg.seed)
+    scene = load_dataset(cfg.dataset, data_dir=data_dir, seed=cfg.seed, allow_test=allow_test_split)
     commit_hash = _git_commit_hash()
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out_dir = artifacts_dir / (run_name or f"{cfg.name}_{timestamp}")

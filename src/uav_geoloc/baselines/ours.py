@@ -2,15 +2,31 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import fields
+from pathlib import Path
+from typing import Any
+
+import numpy as np
 
 from uav_geoloc.baselines.base import (
     BaselineMap,
     BaselinePrediction,
     BaselineQuery,
     BaselineSpec,
+    tile_images,
 )
-from uav_geoloc.pipeline import LocalizationPipeline, PipelineQuery, TrackerState
+from uav_geoloc.confidence import ConfidenceCalibrationArtifact, ConfidenceEstimator
+from uav_geoloc.features import DinoV2Extractor
+from uav_geoloc.matching import LocalMatcher, LoFTRMatcher, SuperPointLightGlueMatcher
+from uav_geoloc.pipeline import (
+    LocalizationPipeline,
+    PipelineConfig,
+    PipelineQuery,
+    TrackerState,
+)
+from uav_geoloc.pose import DenseMatcher, RoMaMatcher
+from uav_geoloc.retrieval import FaissTileIndex
 
 OURS_SPEC = BaselineSpec(
     id="ours_cascaded",
@@ -23,6 +39,16 @@ OURS_SPEC = BaselineSpec(
 
 # (map, search radius or None for the full map) -> pipeline using that base search radius
 PipelineFactory = Callable[[BaselineMap, float | None], LocalizationPipeline]
+Extractor = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
+
+LOCAL_MATCHERS: dict[str, Callable[..., LocalMatcher]] = {
+    "superpoint_lightglue": SuperPointLightGlueMatcher,
+    "loftr": LoFTRMatcher,
+}
+DENSE_MATCHERS: dict[str, Callable[..., DenseMatcher]] = {"roma": RoMaMatcher}
+DESCRIPTORS = ("cls", "gem", "vlad")
+# Set per query by the runner's condition, or fixed for this baseline.
+_RESERVED_SETTINGS = frozenset({"mode", "base_search_radius_m"})
 
 
 class OursCascadedBaseline:
@@ -34,8 +60,9 @@ class OursCascadedBaseline:
 
     spec = OURS_SPEC
 
-    def __init__(self, pipeline_factory: PipelineFactory) -> None:
+    def __init__(self, pipeline_factory: PipelineFactory, *, calibrated: bool = True) -> None:
         self._factory = pipeline_factory
+        self._calibrated = calibrated  # without calibration, no error radius is reported
         self._cached: tuple[BaselineMap, float | None, LocalizationPipeline] | None = None
 
     def _pipeline(self, reference: BaselineMap, radius_m: float | None) -> LocalizationPipeline:
@@ -76,8 +103,113 @@ class OursCascadedBaseline:
             heading_deg=result.heading_deg if result.accepted else None,
             altitude_m=result.altitude_m if result.accepted else None,
             confidence=result.confidence_score,
-            error_radius_m=result.error_radius_m if result.accepted else None,
+            error_radius_m=(
+                result.error_radius_m if result.accepted and self._calibrated else None
+            ),
             match_count=pose.match_count if pose is not None else None,
             inlier_count=pose.inlier_count if pose is not None else None,
             message=result.message,
         )
+
+
+class ConfiguredPipelineFactory:
+    """Builds pipelines from plain settings, sharing models and tile features between them.
+
+    Models are loaded on first use, so a wrong setting fails before anything is downloaded.
+    """
+
+    def __init__(
+        self,
+        *,
+        descriptor: str,
+        local_matcher: str,
+        dense_matcher: str,
+        calibration: ConfidenceCalibrationArtifact | None,
+        extractor: Mapping[str, Any],
+        local_matcher_options: Mapping[str, Any],
+        dense_matcher_options: Mapping[str, Any],
+        pipeline: Mapping[str, Any],
+        batch_size: int = 16,
+    ) -> None:
+        for value, known, name in (
+            (descriptor, DESCRIPTORS, "descriptor"),
+            (local_matcher, LOCAL_MATCHERS, "local_matcher"),
+            (dense_matcher, DENSE_MATCHERS, "dense_matcher"),
+        ):
+            if value not in known:
+                raise ValueError(f"{name} must be one of {tuple(known)}, got {value!r}")
+        if descriptor == "vlad" and not extractor.get("vlad"):
+            raise ValueError("descriptor 'vlad' needs extractor.vlad, a vocabulary fitted on dev")
+        allowed = {f.name for f in fields(PipelineConfig)} - _RESERVED_SETTINGS
+        unknown = set(pipeline) - allowed
+        if unknown:
+            raise ValueError(f"Unknown pipeline settings: {sorted(unknown)}")
+        PipelineConfig(**pipeline)  # validate values early
+        if calibration is None:
+            # Accept every pose. The radius is meaningless, so the adapter leaves it out.
+            calibration = ConfidenceCalibrationArtifact(
+                conformal_quantile=0.0, confidence_threshold=0.0
+            )
+        self._descriptor = descriptor
+        self._estimator = ConfidenceEstimator(calibration)
+        self._settings = dict(pipeline)
+        self._batch_size = batch_size
+        self._make_local = lambda: LOCAL_MATCHERS[local_matcher](**local_matcher_options)
+        self._make_dense = lambda: DENSE_MATCHERS[dense_matcher](**dense_matcher_options)
+        self._make_extractor = lambda: DinoV2Extractor(**extractor)
+        self._models: tuple[Extractor, LocalMatcher, DenseMatcher] | None = None
+        self._index: tuple[BaselineMap, FaissTileIndex] | None = None
+
+    def __call__(self, reference: BaselineMap, radius_m: float | None) -> LocalizationPipeline:
+        if self._models is None:
+            self._models = (self._make_extractor(), self._make_local(), self._make_dense())
+        extract, local, dense = self._models
+        if self._index is None or self._index[0] is not reference:
+            crops = tile_images(reference, reference.tiles)
+            parts = [
+                extract(crops[i : i + self._batch_size])[self._descriptor]
+                for i in range(0, len(crops), self._batch_size)
+            ]
+            index = FaissTileIndex.build(
+                np.concatenate(parts), reference.tiles, descriptor_name=self._descriptor
+            )
+            self._index = (reference, index)
+        return LocalizationPipeline(
+            reference.image,
+            reference.transform,
+            self._index[1],
+            lambda image: extract([image])[self._descriptor][0],
+            dense,
+            self._estimator,
+            local_matcher=local,
+            config=PipelineConfig(base_search_radius_m=radius_m, **self._settings),
+        )
+
+
+def create_ours(
+    *, pipeline_factory: PipelineFactory | None = None, **options: Any
+) -> OursCascadedBaseline:
+    """Create our pipeline from a factory, or from the ``baseline.options`` of a YAML config.
+
+    ``descriptor``, ``local_matcher``, ``dense_matcher`` and ``calibration_path`` must be given,
+    so a config always states what was compared. ``calibration_path: null`` means uncalibrated:
+    every pose is accepted and no error radius is reported. ``extractor``,
+    ``local_matcher_options``, ``dense_matcher_options`` and ``pipeline`` are optional mappings of
+    constructor arguments.
+    """
+    if pipeline_factory is not None:
+        if options:
+            raise ValueError("Give either pipeline_factory or options, not both")
+        return OursCascadedBaseline(pipeline_factory)
+    required = {"descriptor", "local_matcher", "dense_matcher", "calibration_path"}
+    mappings = {"extractor", "local_matcher_options", "dense_matcher_options", "pipeline"}
+    if missing := required - set(options):
+        raise ValueError(f"ours_cascaded needs options: {sorted(missing)}")
+    if unknown := set(options) - required - mappings - {"batch_size"}:
+        raise ValueError(f"Unknown ours_cascaded options: {sorted(unknown)}")
+    path = options.pop("calibration_path")
+    calibration = ConfidenceCalibrationArtifact.load(Path(path)) if path is not None else None
+    for name in mappings:
+        options[name] = options.get(name) or {}
+    factory = ConfiguredPipelineFactory(calibration=calibration, **options)
+    return OursCascadedBaseline(factory, calibrated=calibration is not None)

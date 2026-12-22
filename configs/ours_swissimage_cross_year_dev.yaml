@@ -1,0 +1,41 @@
+# Our full pipeline (DINOv2 -> SuperPoint+LightGlue -> RoMa), map and frames from different years.
+# Same dataset section and seed as configs/wildnav_swissimage_cross_year_dev.yaml, so records pair
+# up by condition and frame id. Needs a GPU, lightglue and romatch, see docs/colab-mcp.md.
+name: ours-swissimage-cross-year-dev
+seed: 0
+
+dataset:
+  name: swissimage
+  split: dev
+  area:
+    id: bern_city
+    size_m: 1000
+  resolution_m: 0.25
+  altitude_m: 100.0
+  fov_deg: 70.0
+  num_frames: 100
+  frame_size: 800
+  tile_overlap: 0.5
+
+baseline:
+  id: ours_cascaded
+  options:
+    descriptor: gem
+    local_matcher: superpoint_lightglue  # or loftr
+    dense_matcher: roma
+    # null: not calibrated yet, so every pose is accepted and no error radius is reported.
+    # Set the file fitted on validation regions for final results.
+    calibration_path: null
+    extractor:
+      model_name: dinov2_vits14
+      precision: fp32
+    pipeline:
+      retrieval_top_k: 10
+      stage4_top_k: 3
+
+conditions:
+  - name: ideal
+  - name: heading_10
+    heading_error_deg: 10.0
+  - name: heading_30
+    heading_error_deg: 30.0

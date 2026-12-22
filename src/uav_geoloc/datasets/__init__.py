@@ -19,13 +19,15 @@ ADAPTERS: dict[str, DatasetAdapter] = {
 }
 
 
-def load_dataset(cfg: DatasetConfig, data_dir: Path, seed: int) -> DatasetScene:
-    """Resolve and load a dataset scene by ``cfg.name``."""
+def load_dataset(
+    cfg: DatasetConfig, data_dir: Path, seed: int, *, allow_test: bool = False
+) -> DatasetScene:
+    """Load a dataset scene by ``cfg.name``. Held-out data needs ``allow_test=True``."""
     adapter = ADAPTERS.get(cfg.name)
     if adapter is None:
         supported = ", ".join(sorted(ADAPTERS))
         raise ValueError(f"Unknown dataset {cfg.name!r}; supported datasets: {supported}")
-    return adapter.load(cfg, data_dir=data_dir, seed=seed)
+    return adapter.load(cfg, data_dir=data_dir, seed=seed, allow_test=allow_test)
 
 
 __all__ = [

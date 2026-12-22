@@ -249,3 +249,54 @@ def test_env_example_and_colab_docs_cover_required_setup() -> None:
     assert "google-colab-cli" in doc
     assert "scripts/colab_run.py" in doc
     assert "/content/drive/MyDrive/uav-geoloc/.env" in doc
+
+
+# ---------- batch runs of any method ----------
+
+
+def test_default_plan_is_unchanged(capsys: pytest.CaptureFixture[str]) -> None:
+    assert colab_run.main(["--config", "configs/synthetic.yaml", "--dry-run"]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 3
+    assert "run_experiment.py" in lines[-1]
+    assert "--allow-test-split" not in lines[-1]
+
+
+def test_baseline_plan(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--config", "configs/wildnav_synthetic.yaml", "--script", "run_baseline"]
+    args += ["--run-name", "wn", "--skip-install", "--dry-run"]
+    assert colab_run.main(args) == 0
+    line = capsys.readouterr().out.strip()
+    assert "run_baseline.py" in line
+    assert line.endswith("--run-name wn")
+    colab_run.main([*args, "--allow-test-split"])
+    assert capsys.readouterr().out.strip().endswith("--allow-test-split")
+    with pytest.raises(ValueError, match="script must be one of"):
+        colab_run.build_experiment_command(Path("c.yaml"), REPO_ROOT, script="other")
+
+
+def test_extras_keep_the_installed_torch(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_version(name: str) -> str:
+        if name == "torchaudio":
+            raise colab_run.PackageNotFoundError(name)
+        return {"torch": "2.9.0+cu126", "torchvision": "0.24.0+cu126", "numpy": "2.0.2"}[name]
+
+    monkeypatch.setattr(colab_run, "version", fake_version)
+    commands = colab_run.build_install_commands(REPO_ROOT, extras=("roma", "lightglue"))
+    assert len(commands) == 3
+    extra = commands[-1]
+    assert extra[-3:] == ["numpy==2.0.2", "torch==2.9.0+cu126", "torchvision==0.24.0+cu126"]
+    assert any(pkg.startswith("romatch") for pkg in extra)
+    assert any(pkg.startswith("lightglue @ git+https://github.com/cvg/LightGlue") for pkg in extra)
+    assert not any("kornia" in pkg for pkg in extra)
+    with pytest.raises(ValueError, match="Unknown extras"):
+        colab_run.build_install_commands(REPO_ROOT, extras=("tensorflow",))
+
+
+def test_extras_match_the_project_metadata() -> None:
+    import tomllib
+
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert (
+        list(colab_run.EXTRA_PACKAGES["baselines"]) == project["optional-dependencies"]["baselines"]
+    )
