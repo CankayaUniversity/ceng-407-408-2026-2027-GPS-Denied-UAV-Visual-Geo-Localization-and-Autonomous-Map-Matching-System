@@ -19,6 +19,7 @@ from uav_geoloc.baselines.base import (
     BaselineQuery,
     BaselineSpec,
 )
+from uav_geoloc.baselines.homography import pose_from_homography
 from uav_geoloc.retrieval import preprocess_query
 from uav_geoloc.tiling import ground_footprint_m
 
@@ -192,32 +193,21 @@ class ClassicalBaseline:
         if homography is None or inliers < self._config.min_inliers:
             return rejected("too few inliers", inliers)
 
-        # Project the image centre and a point ahead of it to get position, heading and scale.
-        height, width = aligned.shape[:2]
-        ahead_px = height / 4.0
-        centre = np.array([(width - 1) / 2.0, (height - 1) / 2.0])
-        probes = centre + np.array([[0.0, 0.0], [0.0, -ahead_px], [ahead_px, 0.0]])
-        homogeneous = np.column_stack([probes, np.ones(3)]) @ np.asarray(homography).T
-        if np.any(homogeneous[:, 2] <= 1e-9):
+        pose = pose_from_homography(homography, aligned.shape[:2], query.map.transform)
+        if pose is None:
             return rejected("degenerate homography", inliers)
-        pixels = homogeneous[:, :2] / homogeneous[:, 2:] + 0.5  # pixel centres to affine coords
-        a, b, c, d, e, f = query.map.transform
-        utm = pixels @ np.array([[a, b], [d, e]]).T + np.array([c, f])
-        forward, right = utm[1] - utm[0], utm[2] - utm[0]
-        scale = float(np.hypot(*forward)) / (ahead_px * query.map.resolution_m)
-        mirrored = forward[1] * right[0] - forward[0] * right[1] <= 0.0
+        scale = pose.metres_per_pixel / query.map.resolution_m
         limit = self._config.max_scale_change
-        if mirrored or not 1.0 / limit <= scale <= limit:
+        if pose.mirrored or not 1.0 / limit <= scale <= limit:
             return rejected("implausible homography", inliers)
 
-        residual_deg = math.degrees(math.atan2(forward[0], forward[1]))
         return BaselinePrediction(
             self.spec.id,
             "accepted",
             time.perf_counter() - start,
-            x=float(utm[0, 0]),
-            y=float(utm[0, 1]),
-            heading_deg=(query.heading_deg + residual_deg) % 360.0,
+            x=pose.x,
+            y=pose.y,
+            heading_deg=(query.heading_deg + pose.residual_heading_deg) % 360.0,
             altitude_m=query.altitude_m * scale,
             confidence=inliers / len(matches),
             match_count=len(matches),

@@ -1,0 +1,28 @@
+# Smoke test of the baseline runner on a small synthetic map (CPU, no weights or downloads).
+# For the real comparison use 'id: wildnav' (needs the optional 'lightglue' package) on a
+# validation split. Synthetic results say nothing about real imagery.
+name: wildnav-sift-synthetic
+seed: 0
+
+dataset:
+  name: synthetic
+  split: dev
+  map_size: 800
+  resolution_m: 0.5
+  altitude_m: 80.0
+  fov_deg: 70.0
+  num_frames: 8
+  frame_size: 224
+  tile_overlap: 0.5
+
+baseline:
+  id: wildnav_sift
+  options:
+    resize_max_px: null  # reference value: 800; frames here are only 224 px
+
+conditions:
+  - name: ideal
+  - name: heading_10
+    heading_error_deg: 10.0
+  - name: ideal_R100m
+    search_radius_m: 100.0

@@ -58,7 +58,11 @@ class BaselineRegistry:
         are installed, which is normally only the case on the Colab worker.
         """
         spec = self.get(baseline_id)
-        runnable = baseline_id in self._factories and not spec.missing_packages()
+        runnable = (
+            baseline_id in self._factories
+            and not spec.missing_packages()
+            and spec.has_required_dir()
+        )
         if runnable:
             return "local_ready"
         return "colab_only" if spec.execution_tier == "colab_heavy" else "missing_deps"

@@ -8,16 +8,15 @@ from uav_geoloc.baselines.classical import ORB_SPEC, SIFT_SPEC, ClassicalBaselin
 from uav_geoloc.baselines.ours import OURS_SPEC, OursCascadedBaseline
 from uav_geoloc.baselines.registry import BaselineRegistry
 from uav_geoloc.baselines.stub import STUB_SPEC, StubBaseline
+from uav_geoloc.baselines.wildnav import (
+    WILDNAV_SIFT_SPEC,
+    WILDNAV_SPEC,
+    create_wildnav,
+    create_wildnav_sift,
+)
 
 # Metadata only: an adapter can be attached later with BaselineRegistry.attach_factory.
 COMPETITOR_SPECS: tuple[BaselineSpec, ...] = (
-    BaselineSpec(
-        id="wildnav",
-        name="WildNav",
-        citation="Gurgu et al., 2022",
-        family="coarse_to_fine",
-        execution_tier="colab_heavy",
-    ),
     BaselineSpec(
         id="xfeat_hierarchical",
         name="Hierarchical XFeat matching",
@@ -92,6 +91,8 @@ def default_registry() -> BaselineRegistry:
     registry.register(ORB_SPEC, lambda **kwargs: ClassicalBaseline("orb", **kwargs))
     registry.register(ANYLOC_SPEC, AnyLocVladBaseline)
     registry.register(STUB_SPEC, StubBaseline)
+    registry.register(WILDNAV_SPEC, create_wildnav)
+    registry.register(WILDNAV_SIFT_SPEC, create_wildnav_sift)
     for spec in COMPETITOR_SPECS:
         registry.register(spec)
     return registry

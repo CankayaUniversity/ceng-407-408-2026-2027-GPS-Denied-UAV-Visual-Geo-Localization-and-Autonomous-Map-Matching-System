@@ -1,0 +1,26 @@
+# WildNav on a SWISSIMAGE dev map (swisstopo; also in Earth Engine as
+# Switzerland/SWISSIMAGE/orthos/10cm). Needs the official SuperGlue checkout, see
+# src/uav_geoloc/baselines/superglue.py, and in practice a GPU: every frame is matched
+# against every tile. Frames are cut from the map itself, so this is an easy, optimistic test.
+name: wildnav-swissimage-dev
+seed: 0
+
+dataset:
+  name: swissimage
+  split: dev
+  map_path: swissimage/dev/orthophoto.tif
+  altitude_m: 100.0
+  fov_deg: 70.0
+  num_frames: 20
+  frame_size: 800
+  tile_overlap: 0.5
+
+baseline:
+  id: wildnav
+
+conditions:
+  - name: ideal
+  - name: heading_10
+    heading_error_deg: 10.0
+  - name: heading_30
+    heading_error_deg: 30.0

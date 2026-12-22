@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -27,12 +26,7 @@ from uav_geoloc.feature_cache import (
     guard_experiment_split,
 )
 from uav_geoloc.features import DinoV2Extractor, VladPCA
-from uav_geoloc.perturbations import (
-    apply_gaussian_blur,
-    apply_motion_blur,
-    apply_tilt_perturbation,
-    motion_blur_length_px,
-)
+from uav_geoloc.query_conditions import iter_perturbed_queries
 from uav_geoloc.retrieval import TileRetriever, compute_retrieval_recall, preprocess_query
 
 ExtractorFn = Callable[[list[np.ndarray]], dict[str, np.ndarray]]
@@ -81,45 +75,11 @@ def evaluate_scene(
 
     rows: list[dict[str, Any]] = []
     for cond in conditions:
-        local = np.random.default_rng(seed + 1)  # paired perturbations across conditions
         queries: list[np.ndarray] = []
         priors: list[tuple[float, float] | None] = []
-        for q in scene.queries:
-            if cond.pitch_deg != 0.0 or cond.roll_deg != 0.0:
-                q_fov_deg = math.degrees(2.0 * math.atan(q.footprint_m / (2.0 * q.altitude_m)))
-                base_img = apply_tilt_perturbation(
-                    q.image,
-                    pitch_deg=cond.pitch_deg,
-                    roll_deg=cond.roll_deg,
-                    fov_deg=q_fov_deg,
-                )
-            else:
-                base_img = q.image
-            if cond.motion_blur_px > 0.0:
-                motion_px = cond.motion_blur_px
-            elif cond.speed_mps > 0.0:
-                query_mpp = q.footprint_m / q.image.shape[1]
-                motion_px = motion_blur_length_px(cond.speed_mps, cond.exposure_s, query_mpp)
-            else:
-                motion_px = 0.0
-            if motion_px > 0.0:
-                base_img = apply_motion_blur(
-                    base_img, motion_px, angle_deg=cond.motion_blur_angle_deg
-                )
-            if cond.defocus_blur_sigma > 0.0:
-                base_img = apply_gaussian_blur(base_img, cond.defocus_blur_sigma)
-            noisy = base_img * cond.brightness_gain + local.normal(0, 1, base_img.shape) * (
-                cond.noise_sigma
-            )
-            noisy_u8 = np.clip(noisy, 0, 255).astype(np.uint8)
-            err = cond.heading_error_deg * float(local.choice([-1, 1]))
-            queries.append(preprocess_query(noisy_u8, q.heading_deg + err))
-            if cond.search_radius_m is not None:
-                angle = float(local.uniform(0, 2 * np.pi))
-                offset = cond.search_radius_m / 2 * float(np.sqrt(local.random()))
-                priors.append((q.x + offset * np.cos(angle), q.y + offset * np.sin(angle)))
-            else:
-                priors.append(None)
+        for item in iter_perturbed_queries(scene, cond, seed):
+            queries.append(preprocess_query(item.image, item.heading_deg))
+            priors.append(item.prior_xy)
 
         found = _describe_batched(extractor, queries, batch_size)
         for key in descriptors:

@@ -8,9 +8,11 @@ prediction is turned into a ``FrameEvaluationRecord`` for scoring.
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib.util import find_spec
+from pathlib import Path
 from typing import Literal, Protocol, get_args
 
 import numpy as np
@@ -37,7 +39,11 @@ def _read_only_rgb(image: np.ndarray, name: str) -> np.ndarray:
 
 @dataclass(frozen=True)
 class BaselineSpec:
-    """Catalog metadata of one method. ``optional_packages`` are import names."""
+    """Catalog metadata of one method.
+
+    ``optional_packages`` are import names. ``required_dir_env`` names an environment variable
+    that must point to a separately licensed code checkout.
+    """
 
     id: str
     name: str
@@ -45,6 +51,7 @@ class BaselineSpec:
     family: BaselineFamily
     execution_tier: ExecutionTier
     optional_packages: tuple[str, ...] = ()
+    required_dir_env: str | None = None
     estimates_heading: bool = True
     estimates_altitude: bool = True
     estimates_error_radius: bool = False
@@ -64,6 +71,13 @@ class BaselineSpec:
     def missing_packages(self) -> tuple[str, ...]:
         """Return optional packages that are not installed, without importing them."""
         return tuple(name for name in self.optional_packages if find_spec(name) is None)
+
+    def has_required_dir(self) -> bool:
+        """Return whether the checkout named by ``required_dir_env``, if any, exists."""
+        if self.required_dir_env is None:
+            return True
+        raw = os.environ.get(self.required_dir_env)
+        return bool(raw) and Path(str(raw)).is_dir()
 
 
 @dataclass(frozen=True, eq=False)
