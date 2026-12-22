@@ -6,6 +6,7 @@ from pathlib import Path
 
 from uav_geoloc.config import DatasetConfig
 from uav_geoloc.datasets.base import DatasetAdapter, DatasetScene, QueryFrame
+from uav_geoloc.datasets.satloc import SatLocDatasetAdapter
 from uav_geoloc.datasets.swissimage import SwissImageDatasetAdapter
 from uav_geoloc.datasets.synthetic import SyntheticDatasetAdapter
 from uav_geoloc.datasets.uav_visloc import UAVVisLocDatasetAdapter
@@ -14,6 +15,7 @@ ADAPTERS: dict[str, DatasetAdapter] = {
     "synthetic": SyntheticDatasetAdapter(),
     "swissimage": SwissImageDatasetAdapter(),
     "uav_visloc": UAVVisLocDatasetAdapter(),
+    "satloc": SatLocDatasetAdapter(),
 }
 
 
@@ -31,6 +33,7 @@ __all__ = [
     "DatasetAdapter",
     "DatasetScene",
     "QueryFrame",
+    "SatLocDatasetAdapter",
     "SwissImageDatasetAdapter",
     "SyntheticDatasetAdapter",
     "UAVVisLocDatasetAdapter",

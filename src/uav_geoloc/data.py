@@ -346,15 +346,19 @@ def load_split_manifest(path: Path) -> SplitManifest:
     if not path.is_file():
         raise FileNotFoundError(f"Split manifest not found: {path}")
 
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return split_manifest_from_dict(yaml.safe_load(path.read_text(encoding="utf-8")), source=path)
+
+
+def split_manifest_from_dict(raw: Any, *, source: Path) -> SplitManifest:
+    """Validate parsed manifest content; ``source`` is only used in error messages."""
     if not isinstance(raw, dict):
-        raise ValueError(f"Split manifest must be a YAML mapping: {path}")
+        raise ValueError(f"Split manifest must be a YAML mapping: {source}")
 
     dataset_name = str(raw.get("dataset", "")).strip()
     version = str(raw.get("version", "1")).strip()
     raw_regions = raw.get("regions")
     if not isinstance(raw_regions, list) or not raw_regions:
-        raise ValueError(f"Split manifest must define a non-empty 'regions' list: {path}")
+        raise ValueError(f"Split manifest must define a non-empty 'regions' list: {source}")
 
     regions: list[RegionSplit] = []
     for entry in raw_regions:
@@ -664,6 +668,7 @@ __all__ = [
     "normalize_heading_deg",
     "parse_uav_visloc_csv",
     "read_rgb_image",
+    "split_manifest_from_dict",
     "summarize_manifest",
     "utm_epsg_from_lonlat",
     "validate_disjoint_splits",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -19,15 +19,18 @@ VALID_PRECISIONS = ("fp32", "bf16", "fp16")
 
 @dataclass(frozen=True)
 class RuntimePaths:
-    """Resolved local or Colab paths for datasets, feature caches, and experiment artifacts."""
+    """Resolved local or Colab paths, plus optional private Drive and Colab settings."""
 
     data_dir: Path
     artifacts_dir: Path
     cache_dir: Path | None = None
+    drive_folder_id: str | None = None
+    colab_backend_url: str | None = None
+    colab_token: str | None = field(default=None, repr=False)  # secret: keep out of logs
 
 
 def resolve_paths(env_file: Path | None = None) -> RuntimePaths:
-    """Resolve data, artifact, and optional cache directories from env vars or a .env file.
+    """Resolve runtime paths and private Drive/Colab settings from env vars or a .env file.
 
     Existing environment variables always take precedence over values in ``env_file``.
     """
@@ -40,7 +43,14 @@ def resolve_paths(env_file: Path | None = None) -> RuntimePaths:
     artifacts_dir = Path(os.environ.get("UAV_GEOLOC_ARTIFACTS_DIR", "artifacts"))
     cache_raw = os.environ.get("UAV_GEOLOC_CACHE_DIR")
     cache_dir = Path(cache_raw) if cache_raw else None
-    return RuntimePaths(data_dir=data_dir, artifacts_dir=artifacts_dir, cache_dir=cache_dir)
+    return RuntimePaths(
+        data_dir=data_dir,
+        artifacts_dir=artifacts_dir,
+        cache_dir=cache_dir,
+        drive_folder_id=os.environ.get("UAV_GEOLOC_DRIVE_FOLDER_ID") or None,
+        colab_backend_url=os.environ.get("UAV_GEOLOC_COLAB_BACKEND_URL") or None,
+        colab_token=os.environ.get("UAV_GEOLOC_COLAB_TOKEN") or None,
+    )
 
 
 @dataclass(frozen=True)
