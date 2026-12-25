@@ -36,9 +36,13 @@ def query_fov_deg(query: QueryFrame) -> float:
 def iter_perturbed_queries(
     scene: DatasetScene, cond: ConditionConfig, seed: int
 ) -> Iterator[PerturbedQuery]:
-    """Yield the scene's frames under ``cond``. Equal seeds give identical frames."""
-    local = np.random.default_rng(seed + 1)  # paired perturbations across conditions
-    for q in scene.queries:
+    """Yield the scene's frames under ``cond``. Equal seeds give identical frames.
+
+    Noise and heading-error sign of a frame are paired across conditions: they depend only on the
+    seed and the frame's index, not on the search radius or on the frames before it.
+    """
+    for index, q in enumerate(scene.queries):
+        local = np.random.default_rng([seed + 1, index])
         if cond.pitch_deg != 0.0 or cond.roll_deg != 0.0:
             base_img = apply_tilt_perturbation(
                 q.image,
