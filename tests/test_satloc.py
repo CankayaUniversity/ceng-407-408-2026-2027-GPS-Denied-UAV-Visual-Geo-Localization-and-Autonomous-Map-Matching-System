@@ -90,6 +90,46 @@ def test_versioned_manifest_is_test_only_and_reads_map_bounds(data_dir: Path) ->
     )
 
 
+def _split_map_manifest(root: Path) -> Path:
+    """Write a manifest whose map comes in a western and a taller eastern part."""
+    raw = yaml.safe_load(DEFAULT_SATLOC_MANIFEST_PATH.read_text(encoding="utf-8"))
+    raw["regions"] = raw["regions"][:1]
+    raw["regions"][0].update(satellite_map=["west.tif", "east.tif"], bounds=None)
+    path = root / "split.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    _write_image(
+        root / "west.tif",
+        8,
+        1,
+        crs="EPSG:4326",
+        transform=from_bounds(2.999, 0.0, 3.0, 0.002, 8, 8),
+    )
+    _write_image(
+        root / "east.tif",
+        8,
+        2,
+        crs="EPSG:4326",
+        transform=from_bounds(3.0, -0.001, 3.001, 0.003, 8, 8),
+    )
+    return path
+
+
+def test_null_bounds_cover_every_part_of_a_split_map(tmp_path: Path) -> None:
+    region = load_satloc_manifest(_split_map_manifest(tmp_path), tmp_path).regions[0]
+    assert region.satellite_maps == ("west.tif", "east.tif")
+    bounds = region.bounds
+    assert (bounds.west, bounds.south, bounds.east, bounds.north) == pytest.approx(
+        (2.999, -0.001, 3.001, 0.003), abs=1e-9
+    )
+
+
+def test_missing_part_of_a_split_map_is_named(tmp_path: Path) -> None:
+    manifest_path = _split_map_manifest(tmp_path)
+    (tmp_path / "east.tif").unlink()
+    with pytest.raises(FileNotFoundError, match=r"not found: [^\[]*east\.tif\."):
+        load_satloc_manifest(manifest_path, tmp_path)
+
+
 def test_manifest_fov_is_the_horizontal_share_of_the_diagonal() -> None:
     raw = yaml.safe_load(DEFAULT_SATLOC_MANIFEST_PATH.read_text(encoding="utf-8"))
     half_width = math.tan(math.radians(84.0 / 2)) * 16 / math.hypot(16, 9)
