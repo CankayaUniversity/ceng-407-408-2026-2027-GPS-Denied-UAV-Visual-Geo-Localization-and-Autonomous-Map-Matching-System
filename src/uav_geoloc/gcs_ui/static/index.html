@@ -1239,12 +1239,11 @@
                   <th>10 m</th>
                   <th>25 m</th>
                   <th>50 m</th>
-                  <th>Wilson 95% CI</th>
                   <th>N</th>
                 </tr>
               </thead>
               <tbody id="sweep-results-tbody">
-                <tr><td colspan="11" class="hint">No sweep results yet. Click &ldquo;Run Batch Sweep&rdquo; in live mode.</td></tr>
+                <tr><td colspan="10" class="hint">No sweep results yet. Click &ldquo;Run Batch Sweep&rdquo; in live mode.</td></tr>
               </tbody>
             </table>
           </div>
@@ -1655,15 +1654,11 @@
       return Number(v).toFixed(digits);
     }
 
-    function fmtCi(ci) {
-      if (!ci) return "—";
-      if (Array.isArray(ci) && ci.length === 2) {
-        return `[${fmtPct(ci[0])}, ${fmtPct(ci[1])}]`;
-      }
-      if (typeof ci === "object" && ci.low !== undefined && ci.high !== undefined) {
-        return `[${fmtPct(ci.low)}, ${fmtPct(ci.high)}]`;
-      }
-      return String(ci);
+    // Success rate within `threshold` metres, with its Wilson 95% interval below.
+    function rateWithCi(metrics, threshold) {
+      const ci = metrics.wilson_95[threshold];
+      const range = ci ? `[${fmtPct(ci.lower)}, ${fmtPct(ci.upper)}]` : "";
+      return `${escHtml(fmtPct(metrics.success_rates[threshold]))}<br /><span class="hint">${escHtml(range)}</span>`;
     }
 
     function utmToPixel(x, y) {
@@ -2486,6 +2481,14 @@
       renderArtifacts(artifacts);
     }
 
+    // Accuracy on accepted frames by coverage. Points that accept no frame have no accuracy.
+    function curvePoints(rawPts) {
+      return rawPts
+        .filter((p) => p.selective_accuracy !== null && p.selective_accuracy !== undefined)
+        .map((p) => ({ cov: Number(p.coverage), acc: Number(p.selective_accuracy) }))
+        .sort((a, b) => a.cov - b.cov);
+    }
+
     function renderCoverageCurve(curveData) {
       const svg = $("coverage-svg");
       svg.innerHTML = "";
@@ -2562,13 +2565,7 @@
       const palette = ["#38bdf8", "#10b981", "#f59e0b", "#a78bfa", "#f43f5e"];
       entries.forEach(([name, rawPts], idx) => {
         const color = palette[idx % palette.length];
-        const pts = rawPts
-          .map((p) => ({
-            cov: Number(p.coverage ?? p.cov ?? 0),
-            acc: Number(p.accuracy ?? p.success_rate ?? p.acc ?? 0),
-          }))
-          .filter((p) => Number.isFinite(p.cov) && Number.isFinite(p.acc))
-          .sort((a, b) => a.cov - b.cov);
+        const pts = curvePoints(rawPts);
 
         if (pts.length === 0) return;
         const polyPts = pts.map((p) => {
@@ -2605,26 +2602,17 @@
       tbody.innerHTML = "";
       const rows = result.rows || result.metrics || result.summary || [];
       if (!Array.isArray(rows) || rows.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="11" class="hint">Sweep completed with no metric rows.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="10" class="hint">Sweep completed with no metric rows.</td></tr>`;
       } else {
         for (const row of rows) {
           const tr = document.createElement("tr");
-          const s5 = row.success_5m ?? row.success_at_5m;
-          const s10 = row.success_10m ?? row.success_at_10m;
-          const s25 = row.success_25m ?? row.success_at_25m;
-          const s50 = row.success_50m ?? row.success_at_50m;
-          const ci = row.wilson_95_ci ?? row.ci_95 ?? row.r_at_1_ci ?? null;
           tr.innerHTML = `
             <td>${escHtml(row.condition || "default")}</td>
             <td>${escHtml(row.descriptor || "—")}</td>
             <td>${fmtPct(row.r_at_1)}</td>
             <td>${fmtPct(row.r_at_5)}</td>
             <td>${fmtPct(row.r_at_10)}</td>
-            <td>${fmtPct(s5)}</td>
-            <td>${fmtPct(s10)}</td>
-            <td>${fmtPct(s25)}</td>
-            <td>${fmtPct(s50)}</td>
-            <td>${escHtml(fmtCi(ci))}</td>
+            ${["5", "10", "25", "50"].map((t) => `<td>${rateWithCi(row, t)}</td>`).join("")}
             <td>${escHtml(row.num_queries ?? row.n ?? "—")}</td>
           `;
           tbody.appendChild(tr);
@@ -3275,12 +3263,6 @@
       }
     }
 
-    function h2hRate(metrics, threshold) {
-      const ci = metrics.wilson_95[threshold];
-      const range = ci ? `[${fmtPct(ci.lower)}, ${fmtPct(ci.upper)}]` : "";
-      return `${escHtml(fmtPct(metrics.success_rates[threshold]))}<br /><span class="hint">${escHtml(range)}</span>`;
-    }
-
     function h2hRenderBatch(result, origin) {
       if (result.schema !== "head2head_comparison/1") {
         throw new Error("This is not a comparison file. Create one with scripts/compare_baselines.py.");
@@ -3295,7 +3277,7 @@
           metricRows.push(`<tr>
             <td>${escHtml(row.condition)}</td><td class="${css}">${escHtml(result[key].name)}</td>
             <td>${escHtml(m.total_frames)}</td><td>${escHtml(fmtPct(m.coverage_rate))}</td>
-            ${["5", "10", "25", "50"].map((t) => `<td>${h2hRate(m, t)}</td>`).join("")}
+            ${["5", "10", "25", "50"].map((t) => `<td>${rateWithCi(m, t)}</td>`).join("")}
             <td>${escHtml(median)}</td><td>${escHtml(fmtNum(m.mean_runtime_s * 1000, 0))}</td>
           </tr>`);
         }

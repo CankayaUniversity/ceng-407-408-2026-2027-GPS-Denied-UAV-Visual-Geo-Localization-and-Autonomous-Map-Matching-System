@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import subprocess
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from uav_geoloc import gcs_ui
 from uav_geoloc.config import load_experiment_config
 from uav_geoloc.evaluation import (
     holm_bonferroni,
@@ -25,6 +29,8 @@ from uav_geoloc.gcs_ui import (
     export_experiment_config,
     make_offline_stub_extractor,
 )
+
+INDEX_HTML = Path(gcs_ui.__file__).parent / "static" / "index.html"
 
 
 def _make_engine(artifacts_dir: Path | None = None) -> GCSSceneEngine:
@@ -148,6 +154,63 @@ def test_sweep_result_includes_recall_wilson_and_coverage_curve() -> None:
     assert set(row0["recall"]) == {"R@1", "R@5", "R@10"}
     assert len(row0["per_frame_errors_m"]) == 6
     assert len(row0["per_frame_success_25m"]) == 6
+
+
+def _page_function(name: str) -> str:
+    """Return the source of one top-level function of the page's script."""
+    html = INDEX_HTML.read_text(encoding="utf-8")
+    match = re.search(rf"^    function {name}\(.*?^    \}}$", html, re.DOTALL | re.MULTILINE)
+    assert match is not None, f"index.html has no function {name}"
+    return match[0]
+
+
+def test_page_shows_the_rates_and_curve_of_a_sweep(tmp_path: Path) -> None:
+    """Run the page's own functions on a real sweep result, so their field names can't drift."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed")
+    manager = SweepJobManager()
+    queued = manager.submit_sweep(
+        _make_engine(), num_frames=6, conditions=["ideal"], descriptors=["cls"], seed=42
+    )
+    job = manager.wait(queued["job_id"], timeout=15.0)
+    assert job is not None
+    result = job["result"]
+    # A rate that is neither 0 nor 1, and a last point that accepts no frame.
+    interval = wilson_confidence_interval(3, 6, confidence=0.95)
+    result["metrics"][0]["success_rates"]["25"] = interval.estimate
+    result["metrics"][0]["wilson_95"]["25"].update(lower=interval.lower, upper=interval.upper)
+    point = result["coverage_accuracy_curve"][0]
+    result["coverage_accuracy_curve"] = [
+        {**point, "coverage": 1.0, "selective_accuracy": 0.5},
+        {**point, "coverage": 0.5, "selective_accuracy": 0.75},
+        {**point, "coverage": 0.0, "selective_accuracy": None},
+    ]
+
+    names = ("escHtml", "fmtPct", "rateWithCi", "curvePoints", "renderSweepResults")
+    script = tmp_path / "sweep.js"
+    script.write_text(
+        "const state = {}; const elements = {}; const rows = []; let curve = null;\n"
+        "const $ = (id) => (elements[id] ??= { appendChild: (row) => rows.push(row.innerHTML) });\n"
+        "const document = { createElement: () => ({}) };\n"
+        "function renderCoverageCurve(points) { curve = curvePoints(points); }\n"
+        + "\n".join(_page_function(name) for name in names)
+        + f"\nrenderSweepResults({json.dumps(result)});\n"
+        "console.log(JSON.stringify({ rows, curve }));\n",
+        encoding="utf-8",
+    )
+    run = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8")
+    assert run.returncode == 0, run.stderr
+    shown = json.loads(run.stdout)
+
+    assert shown["curve"] == [{"cov": 0.5, "acc": 0.75}, {"cov": 1, "acc": 0.5}]
+    cells = re.findall(r"<td>(.*?)</td>", shown["rows"][0], re.DOTALL)
+    header = re.search(r'id="sweep-results-table".*?</thead>', INDEX_HTML.read_text("utf-8"), re.S)
+    assert header is not None
+    assert len(cells) == header[0].count("<th>") == 10
+    # Wilson 95% interval of 3 out of 6 is 0.188 to 0.812.
+    assert cells[7] == '50.0%<br /><span class="hint">[18.8%, 81.2%]</span>'
+    assert all("%<br />" in cell for cell in cells[5:9])
 
 
 def test_submit_sweep_validation_errors() -> None:
