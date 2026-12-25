@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import csv
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -68,7 +68,8 @@ def parse_satloc_filename(filename: str) -> SatLocFrameName:
     return SatLocFrameName(int(match[1]), int(match[2]), lon, lat)
 
 
-def _map_bounds(map_path: Path) -> dict[str, float]:
+def _part_bounds(map_path: Path) -> tuple[float, float, float, float]:
+    """Return ``(west, south, east, north)`` in degrees for one map file."""
     import rasterio
     from rasterio.warp import transform_bounds
 
@@ -81,6 +82,15 @@ def _map_bounds(map_path: Path) -> dict[str, float]:
         if src.crs is None:
             raise ValueError(f"{map_path} has no coordinate reference system")
         west, south, east, north = transform_bounds(src.crs, "EPSG:4326", *src.bounds)
+    return west, south, east, north
+
+
+def _map_bounds(map_paths: Sequence[Path]) -> dict[str, float]:
+    """Return the bounds that cover every part of a map."""
+    if not map_paths:
+        raise ValueError("SatLoc region lists no satellite map files")
+    wests, souths, easts, norths = zip(*(_part_bounds(p) for p in map_paths), strict=True)
+    west, south, east, north = min(wests), min(souths), max(easts), max(norths)
     return {"west": west, "south": south, "east": east, "north": north}
 
 
@@ -92,7 +102,9 @@ def load_satloc_manifest(path: Path, data_dir: Path) -> SplitManifest:
     if isinstance(raw, dict) and isinstance(raw.get("regions"), list):
         for entry in raw["regions"]:
             if isinstance(entry, dict) and entry.get("bounds") is None:
-                entry["bounds"] = _map_bounds(data_dir / str(entry["satellite_map"]))
+                raw_map = entry["satellite_map"]
+                parts = raw_map if isinstance(raw_map, list) else [raw_map]
+                entry["bounds"] = _map_bounds([data_dir / str(part) for part in parts])
     manifest = split_manifest_from_dict(raw, source=path)
     if manifest.dataset_name != "satloc":
         raise ValueError(f"Expected a 'satloc' manifest, got {manifest.dataset_name!r}: {path}")
