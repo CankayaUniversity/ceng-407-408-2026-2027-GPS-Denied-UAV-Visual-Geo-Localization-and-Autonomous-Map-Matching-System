@@ -14,6 +14,7 @@ If your tool doesn't load skills automatically, open the file and follow it.
 | Merge a PR (confirm, green CI, conflicts, squash) | `.claude/skills/merge-pr/SKILL.md` |
 | Run or add a Group A/B experiment | `.claude/skills/run-experiment/SKILL.md` |
 | Exact-value tests for geometry and statistics code | `.claude/skills/add-exact-value-test/SKILL.md` |
+| Set up the Google Colab CLI on this computer (Windows, macOS, Linux) | `.claude/skills/setup-colab-cli/SKILL.md` |
 | Fix a failing CI or pr-hygiene check | `.claude/skills/fix-ci-failure/SKILL.md` |
 
 - **Source of truth:** `.claude/skills/<name>/` (Claude Code format). Edit skills only there.
