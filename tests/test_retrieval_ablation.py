@@ -293,3 +293,77 @@ def test_end_to_end_offline_ablation_and_cli_artifacts(tmp_path: Path) -> None:
     payload = json.loads(res_path.read_text(encoding="utf-8"))
     assert payload["experiment"] == "cli-tiny"
     assert "commit_hash" in payload
+
+
+def _repeated_outcomes(n: int = 40) -> list[QueryRecallOutcome]:
+    """``n`` photos under 4 radii x 3 heading errors; ``cls`` misses 3 photos that ``gem`` finds."""
+    return [
+        QueryRecallOutcome(
+            query_id=f"q{i}",
+            flight_id="f1" if i < n // 2 else "f2",
+            region_id="08",
+            split="val",
+            terrain="agricultural",
+            altitude_m=550.0,
+            descriptor=desc,
+            search_radius_m=radius,
+            heading_error_deg=heading,
+            hits_at_k={1: desc == "gem" or i >= 3, 5: True},
+            latency_ms=1.0,
+        )
+        for i in range(n)
+        for desc in ("cls", "gem")
+        for radius in (100.0, 250.0, 500.0, None)
+        for heading in (0.0, 10.0, 30.0)
+    ]
+
+
+def test_mcnemar_counts_each_photo_once() -> None:
+    """Regression: 12 conditions of a photo were 12 pairs, which made p = 0.25 significant."""
+    rows = compute_paired_mcnemar_holm(_repeated_outcomes(), pairs=[("gem", "cls")])
+    assert [(r["radius"], r["heading_error_deg"]) for r in rows] == [
+        (radius, heading)
+        for radius in ("100m", "250m", "500m", "full")
+        for heading in (0.0, 10.0, 30.0)
+    ]
+    for row in rows:
+        assert (row["n_paired"], row["n10"], row["n01"]) == (40, 3, 0)
+        assert row["p_exact"] == pytest.approx(0.25)  # 2 * 0.5 ** 3
+        assert row["p_holm"] == 1.0  # Holm over all 12 rows
+        assert not row["significant_holm"]
+
+
+def test_every_interval_counts_each_photo_once() -> None:
+    """Regression: rows by radius, heading, terrain and altitude counted a photo 3 to 12 times."""
+    summary = summarize_ablation_outcomes(
+        _repeated_outcomes(), {}, ks=(1, 5), altitude_bins_m=(400.0, 700.0), n_boot=20
+    )
+    expected = wilson_confidence_interval(37, 40)
+    for name, rows in (
+        ("by_condition", 2 * 12),
+        ("by_radius", 2 * 4),
+        ("by_heading", 2 * 3),
+        ("by_terrain", 2 * 12),
+        ("by_altitude", 2 * 12),
+    ):
+        table = summary[name]
+        assert len(table) == rows, name
+        assert {r["n_queries"] for r in table} == {40}, name
+        lows = [r["r_at_1_ci_low"] for r in table if r["descriptor"] == "cls"]
+        assert lows == pytest.approx([expected.lower] * len(lows)), name
+    # The tables of one factor hold the other one fixed, and say at which value.
+    assert {r["heading_error_deg"] for r in summary["by_radius"]} == {0.0}
+    assert {r["radius"] for r in summary["by_heading"]} == {"full"}
+    report = format_markdown_report(summary, split="val")
+    assert "heading error ±0°" in report
+    assert "search radius `full`" in report
+
+
+def test_uav_visloc_altitude_bins_cover_the_recorded_heights() -> None:
+    """Heights in the dev and val CSVs range from 402 m (region 02) to 2319 m (region 05)."""
+    cfg = load_retrieval_ablation_config(
+        Path(__file__).resolve().parents[1] / "configs" / "uav_visloc_retrieval_val.yaml"
+    )
+    edges = cfg.evaluation.altitude_bins_m
+    assert edges[0] <= 402.0
+    assert edges[-1] >= 2319.0

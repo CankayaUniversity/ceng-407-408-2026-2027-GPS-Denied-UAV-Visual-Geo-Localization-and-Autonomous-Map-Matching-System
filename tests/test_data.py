@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import warnings
 from dataclasses import replace
 from pathlib import Path
@@ -10,7 +11,13 @@ import yaml
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.transform import from_origin
 
-from uav_geoloc.config import DatasetConfig, load_experiment_config
+from uav_geoloc.config import (
+    ConditionConfig,
+    DatasetConfig,
+    ExperimentConfig,
+    RetrievalConfig,
+    load_experiment_config,
+)
 from uav_geoloc.data import (
     CameraMetadata,
     FlightFrame,
@@ -31,6 +38,14 @@ from uav_geoloc.data import (
     validate_disjoint_splits,
 )
 from uav_geoloc.datasets import load_dataset
+from uav_geoloc.retrieval_ablation import (
+    AblationDatasetConfig,
+    AblationEvalConfig,
+    AblationRetrievalConfig,
+    RetrievalAblationConfig,
+    load_uav_visloc_ablation_scenes,
+    run_retrieval_ablation,
+)
 from uav_geoloc.synthetic import make_world
 
 
@@ -381,6 +396,44 @@ def test_uav_visloc_adapter_integration_and_test_guard(tmp_path: Path) -> None:
 # ---------- incomplete regions ----------
 
 
+def test_descriptor_ablation_sees_the_whole_photo(tmp_path: Path) -> None:
+    """Regression: photos larger than ``frame_size`` must be reduced, not cut to their centre."""
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    path = _write_manifest(tmp_path / "manifest.yaml", manifest)
+    photo = np.zeros((480, 640, 3), dtype=np.uint8)
+    photo[:, :160, 0] = photo[:, 160:480, 1] = photo[:, 480:, 2] = 200  # red, green, blue
+    for region in manifest.regions[:2]:
+        for frame in sorted((data_dir / region.flight_dir).iterdir()):
+            _write_rgb_tiff(frame, photo)
+        csv_path = data_dir / region.metadata_csv
+        header, *rows = csv_path.read_text(encoding="utf-8").splitlines()
+        north_up = [",".join([*row.split(",")[:5], "0", "0", "0"]) for row in rows]
+        csv_path.write_text("\n".join([header, *north_up]) + "\n", encoding="utf-8")
+
+    seen: list[np.ndarray] = []
+
+    def tokens(images: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+        seen.extend(images)
+        patches = np.stack([img[:32, :32].reshape(16, -1) / 255.0 for img in images])
+        return patches.mean(axis=1).astype(np.float32), patches.astype(np.float32)
+
+    cfg = RetrievalAblationConfig(
+        name="whole-photo",
+        seed=0,
+        dataset=AblationDatasetConfig(name="uav_visloc", manifest_path=str(path), frame_size=64),
+        retrieval=AblationRetrievalConfig(vlad_clusters=2, vlad_dims=(4,), descriptors=("gem",)),
+        evaluation=AblationEvalConfig(radii_m=(None,), heading_errors_deg=(0.0,), n_boot=10),
+    )
+    scenes = load_uav_visloc_ablation_scenes(cfg.dataset, data_dir, tmp_path)
+    run_retrieval_ablation(cfg, scenes, tokens)
+
+    queries = [img for img in seen if img.shape == (64, 64, 3)]  # the tiles are larger
+    assert len(queries) == 6  # 3 dev and 3 val frames
+    for query in queries:
+        colours = query[32].argmax(axis=1)
+        assert np.bincount(colours, minlength=3).tolist() == [16, 32, 16]
+
+
 def _remove_frames(data_dir: Path, region: RegionSplit, *indices: int) -> None:
     for i in indices:
         (data_dir / region.flight_dir / f"{region.region_id}_{i:04d}.tif").unlink()
@@ -554,3 +607,44 @@ def test_region_and_frame_stride_can_be_chosen(tmp_path: Path) -> None:
     for region_id in others:
         with pytest.raises(ValueError, match="is not in split 'dev'"):
             load_dataset(replace(cfg, region_id=region_id), data_dir=data_dir, seed=0)
+
+
+def test_feature_cache_is_not_shared_between_regions_or_tile_sizes(tmp_path: Path) -> None:
+    """Regression: equal tile counts must not make two different sets of tiles look the same."""
+    source = Path(__file__).resolve().parents[1] / "scripts" / "run_experiment.py"
+    spec = importlib.util.spec_from_file_location("run_experiment", source)
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    first, second = manifest.regions[0], replace(manifest.regions[1], split="dev")
+    path = _write_manifest(tmp_path / "manifest.yaml", replace(manifest, regions=(first, second)))
+
+    def mean_colour(images: list[np.ndarray]) -> dict[str, np.ndarray]:
+        means = np.array([img.mean(axis=(0, 1)) for img in images], dtype=np.float32)
+        return {"gem": means / np.linalg.norm(means, axis=1, keepdims=True)}
+
+    def run(name: str, region_id: str, num_frames: int) -> tuple[bool, int]:
+        cfg = ExperimentConfig(
+            name=name,
+            seed=0,
+            dataset=DatasetConfig(
+                name="uav_visloc", map_path=str(path), region_id=region_id, num_frames=num_frames
+            ),
+            retrieval=RetrievalConfig(descriptors=("gem",)),
+            conditions=(ConditionConfig(name="ideal"),),
+        )
+        result = script.run_experiment(
+            cfg, data_dir, tmp_path / "out", mean_colour, name, tmp_path / "cache"
+        )
+        payload = json.loads(result.read_text(encoding="utf-8"))
+        return payload["feature_cache"]["hit"], payload["metrics"][0]["num_tiles"]
+
+    hit, num_tiles = run("first", first.region_id, 1)
+    assert not hit
+    assert run("again", first.region_id, 1) == (True, num_tiles)
+    assert run("other_region", second.region_id, 1) == (False, num_tiles)
+    # Frame 2 is taken from higher up, so the mean footprint and with it the tiles are larger.
+    assert run("other_tile_size", first.region_id, 2) == (False, num_tiles)

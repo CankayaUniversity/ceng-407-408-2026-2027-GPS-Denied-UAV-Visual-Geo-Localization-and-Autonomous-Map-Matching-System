@@ -7,6 +7,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -365,7 +366,8 @@ def load_uav_visloc_ablation_scenes(
                     region_id=flight.region_id,
                     split=split,
                     terrain=flight.terrain,
-                    image=f.load_image(),
+                    # preprocess_query() crops to frame_size, so the photo must already fit.
+                    image=f.load_image(max_side=cfg.frame_size),
                     x=f.x,
                     y=f.y,
                     heading_deg=f.heading_deg,
@@ -496,6 +498,11 @@ def _radius_label(radius_m: float | None) -> str:
     return f"{int(radius_m)}m" if float(radius_m).is_integer() else f"{radius_m:g}m"
 
 
+def _radius_order(radius_m: float | None) -> float:
+    """Sort key of a search radius: the full map comes last."""
+    return math.inf if radius_m is None else radius_m
+
+
 def _summarize_outcome_group(
     outcomes: Sequence[QueryRecallOutcome],
     *,
@@ -550,31 +557,40 @@ def compute_paired_mcnemar_holm(
     alpha: float = 0.05,
     pairs: Sequence[tuple[str, str]] = PAIRWISE_COMPARISONS,
 ) -> list[dict[str, Any]]:
-    """Run paired McNemar tests across descriptor pairs with Holm-Bonferroni correction."""
-    by_desc: dict[str, dict[tuple[str, str, float], bool]] = defaultdict(dict)
+    """Run paired McNemar tests per (radius, heading error) for every descriptor pair.
+
+    Results of one photo under several conditions are not independent, so each test uses a photo
+    once. Holm-Bonferroni correction covers all returned rows.
+    """
+    by_condition: dict[tuple[float, float], dict[str, dict[str, bool]]] = {}
     for o in outcomes:
-        trial_key = (o.query_id, _radius_label(o.search_radius_m), o.heading_error_deg)
-        by_desc[o.descriptor][trial_key] = o.hits_at_k[k]
+        condition = (_radius_order(o.search_radius_m), o.heading_error_deg)
+        by_desc = by_condition.setdefault(condition, defaultdict(dict))
+        by_desc[o.descriptor][o.query_id] = o.hits_at_k[k]
 
     raw_rows: list[dict[str, Any]] = []
     raw_pvals: list[float] = []
     labels: list[str] = []
 
-    for desc_a, desc_b in pairs:
+    for (radius, heading), (desc_a, desc_b) in product(sorted(by_condition), pairs):
+        by_desc = by_condition[radius, heading]
         if desc_a not in by_desc or desc_b not in by_desc:
             continue
         common_keys = sorted(set(by_desc[desc_a]) & set(by_desc[desc_b]))
         if not common_keys:
             continue
-        arr_a = [by_desc[desc_a][tk] for tk in common_keys]
-        arr_b = [by_desc[desc_b][tk] for tk in common_keys]
+        arr_a = [by_desc[desc_a][query_id] for query_id in common_keys]
+        arr_b = [by_desc[desc_b][query_id] for query_id in common_keys]
         res = mcnemar_test(arr_a, arr_b, alpha=alpha)
         label = f"{desc_a} vs {desc_b}"
-        labels.append(label)
+        radius_label = _radius_label(radius if math.isfinite(radius) else None)
+        labels.append(f"{label} ({radius_label}, {heading:g} deg)")
         raw_pvals.append(res.p_value_exact)
         raw_rows.append(
             {
                 "comparison": label,
+                "radius": radius_label,
+                "heading_error_deg": heading,
                 "k": k,
                 "n_paired": len(common_keys),
                 "rate_a": float(np.mean(arr_a)),
@@ -608,25 +624,28 @@ def summarize_ablation_outcomes(
     n_boot: int = 500,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Build condition-level, radius-level, stratified, and paired-significance summaries."""
+    """Build condition-level, radius-level, stratified, and paired-significance summaries.
+
+    Every row counts a photo once: strata are split by condition, ``by_radius`` uses the smallest
+    heading error, and ``by_heading`` the widest search.
+    """
     if not outcomes:
         raise ValueError("outcomes must be non-empty")
 
     by_condition: dict[tuple[str, str, str, float], list[QueryRecallOutcome]] = defaultdict(list)
-    by_radius: dict[tuple[str, str, str], list[QueryRecallOutcome]] = defaultdict(list)
-    by_heading: dict[tuple[str, str, float], list[QueryRecallOutcome]] = defaultdict(list)
-    by_terrain: dict[tuple[str, str, str], list[QueryRecallOutcome]] = defaultdict(list)
-    by_altitude: dict[tuple[str, str, str], list[QueryRecallOutcome]] = defaultdict(list)
+    by_terrain: dict[tuple[str, str, str, float, str], list[QueryRecallOutcome]] = defaultdict(list)
+    by_altitude: dict[tuple[str, str, str, float, str], list[QueryRecallOutcome]] = defaultdict(
+        list
+    )
     by_split: dict[str, list[QueryRecallOutcome]] = defaultdict(list)
 
     for o in outcomes:
         r_lbl = _radius_label(o.search_radius_m)
         alt_lbl = _altitude_bin_label(o.altitude_m, altitude_bins_m)
-        by_condition[(o.split, o.descriptor, r_lbl, o.heading_error_deg)].append(o)
-        by_radius[(o.split, o.descriptor, r_lbl)].append(o)
-        by_heading[(o.split, o.descriptor, o.heading_error_deg)].append(o)
-        by_terrain[(o.split, o.descriptor, o.terrain)].append(o)
-        by_altitude[(o.split, o.descriptor, alt_lbl)].append(o)
+        condition = (o.split, o.descriptor, r_lbl, o.heading_error_deg)
+        by_condition[condition].append(o)
+        by_terrain[(*condition, o.terrain)].append(o)
+        by_altitude[(*condition, alt_lbl)].append(o)
         by_split[o.split].append(o)
 
     def _pack(
@@ -665,12 +684,17 @@ def summarize_ablation_outcomes(
             }
         )
 
+    condition_keys = ("split", "descriptor", "radius", "heading_error_deg")
+    condition_rows = _pack(by_condition, condition_keys)
+    smallest_heading = min(o.heading_error_deg for o in outcomes)
+    widest_radius = _radius_label(max((o.search_radius_m for o in outcomes), key=_radius_order))
+
     return {
-        "by_condition": _pack(by_condition, ("split", "descriptor", "radius", "heading_error_deg")),
-        "by_radius": _pack(by_radius, ("split", "descriptor", "radius")),
-        "by_heading": _pack(by_heading, ("split", "descriptor", "heading_error_deg")),
-        "by_terrain": _pack(by_terrain, ("split", "descriptor", "terrain")),
-        "by_altitude": _pack(by_altitude, ("split", "descriptor", "altitude_bin")),
+        "by_condition": condition_rows,
+        "by_radius": [r for r in condition_rows if r["heading_error_deg"] == smallest_heading],
+        "by_heading": [r for r in condition_rows if r["radius"] == widest_radius],
+        "by_terrain": _pack(by_terrain, (*condition_keys, "terrain")),
+        "by_altitude": _pack(by_altitude, (*condition_keys, "altitude_bin")),
         "efficiency": efficiency,
         "paired_mcnemar_holm": mcnemar_by_split,
     }
@@ -944,7 +968,11 @@ def render_recall_vs_radius_svg(
 def format_markdown_report(summary: Mapping[str, Any], *, split: str = "val") -> str:
     """Format retrieval ablation summary into PR-ready Markdown tables."""
     lines = [f"### Retrieval Ablation Summary (`{split}` split)", ""]
-    lines.append("#### Recall by Search Radius (with 95% Wilson CIs)")
+    heading = summary["by_radius"][0]["heading_error_deg"]
+    radius = summary["by_heading"][0]["radius"]
+    lines.append(
+        f"#### Recall by Search Radius (heading error ±{heading:.0f}°, with 95% Wilson CIs)"
+    )
     lines.append(
         "| Descriptor | Radius | `R@1` (95% CI) | `R@5` (95% CI) | `R@10` | Latency (ms) |"
     )
@@ -960,7 +988,7 @@ def format_markdown_report(summary: Mapping[str, Any], *, split: str = "val") ->
             f"{row['mean_latency_ms']:.1f} |"
         )
 
-    lines.extend(["", "#### Recall by Heading Error"])
+    lines.extend(["", f"#### Recall by Heading Error (search radius `{radius}`)"])
     lines.append("| Descriptor | Heading Error | `R@1` | `R@5` | `R@10` |")
     lines.append("| --- | :---: | :---: | :---: | :---: |")
     for row in summary["by_heading"]:
@@ -972,13 +1000,17 @@ def format_markdown_report(summary: Mapping[str, Any], *, split: str = "val") ->
         )
 
     lines.extend(["", "#### Paired McNemar Tests with Holm-Bonferroni Correction (`R@1`)"])
-    lines.append("| Comparison | Rate A | Rate B | Diff (pp) | `p` (exact) | `p` (Holm) | Sig. |")
-    lines.append("| --- | :---: | :---: | :---: | :---: | :---: | :---: |")
+    lines.append(
+        "| Comparison | Radius | Heading Error | Rate A | Rate B | Diff (pp) | `p` (exact) "
+        "| `p` (Holm) | Sig. |"
+    )
+    lines.append("| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     mcnemar_rows = summary["paired_mcnemar_holm"].get(split, {}).get("r_at_1", [])
     for row in mcnemar_rows:
         sig = "Yes" if row["significant_holm"] else "No"
         lines.append(
-            f"| `{row['comparison']}` | {row['rate_a']:.1%} | {row['rate_b']:.1%} | "
+            f"| `{row['comparison']}` | `{row['radius']}` | `±{row['heading_error_deg']:.0f}°` | "
+            f"{row['rate_a']:.1%} | {row['rate_b']:.1%} | "
             f"{row['diff_pp']:+.1f} | {row['p_exact']:.4f} | {row['p_holm']:.4f} | {sig} |"
         )
 

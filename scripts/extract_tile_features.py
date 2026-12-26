@@ -88,6 +88,7 @@ def main() -> None:
         "gem": np.concatenate(results["gem"]),
         "xy": np.array([(t.x, t.y) for t in tiles]),
         "pixel_window": np.array([(t.col, t.row, t.size) for t in tiles]),
+        "tile_side_m": np.array([t.side_m for t in tiles]),
         "epsg": epsg,
         "model": args.model,
     }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import faiss
@@ -18,7 +19,7 @@ from uav_geoloc.retrieval import (
     preprocess_query,
 )
 from uav_geoloc.synthetic import align_north, make_world, render_frame
-from uav_geoloc.tiling import Tile
+from uav_geoloc.tiling import Tile, make_tiles, tiles_touching_circle
 
 
 def _make_tile(idx: int, x: float, y: float, size: int = 64) -> Tile:
@@ -407,3 +408,64 @@ def test_compute_retrieval_recall_exact_values() -> None:
     assert recall[1] == pytest.approx(1 / 5)
     assert recall[5] == pytest.approx(2 / 5)
     assert recall[10] == pytest.approx(3 / 5)
+
+
+def _overlapping_tiles() -> list[Tile]:
+    """7 x 7 tiles of 600 m with 50 % overlap: centres every 300 m from (300, -300)."""
+    return make_tiles(240, 240, 60, (10.0, 0.0, 0.0, 0.0, -10.0, 0.0))
+
+
+def test_radius_search_returns_every_tile_that_touches_the_circle() -> None:
+    """Regression: only tiles centred in the circle were searched, often none at all."""
+    tiles = _overlapping_tiles()
+    assert {t.side_m for t in tiles} == {600.0}
+    index = FaissTileIndex.build(np.ones((len(tiles), 2)), tiles)
+    # Between four centres: the nearest one is 212 m away.
+    found = index.search(np.ones(2), k=100, prior_xy=(1050.0, -1050.0), search_radius_m=100.0)
+    # In x and y: centres 750 +- 300 k whose 600 m wide area reaches [950, 1150].
+    assert sorted({m.tile.x for m in found}) == [900.0, 1200.0]
+    assert sorted({m.tile.y for m in found}) == [-1200.0, -900.0]
+    assert found[0].distance_m == pytest.approx(math.hypot(150.0, 150.0))
+
+
+def test_touching_tiles_exact_boundary() -> None:
+    tile = Tile(col=0, row=0, size=60, x=300.0, y=-300.0, side_m=600.0)
+    xy, sides = np.array([[tile.x, tile.y]]), np.array([tile.side_m])
+    # Past the right edge (x = 600) by 100 m, and past a corner by 30 and 40 m.
+    assert tiles_touching_circle(xy, sides, (700.0, -300.0), 100.0).tolist() == [True]
+    assert tiles_touching_circle(xy, sides, (700.0, -300.0), 99.9).tolist() == [False]
+    assert tiles_touching_circle(xy, sides, (630.0, 40.0), 50.0).tolist() == [True]
+    assert tiles_touching_circle(xy, sides, (630.0, 40.0), 49.9).tolist() == [False]
+    # Inside the tile even a radius of 0 is enough.
+    assert tiles_touching_circle(xy, sides, (10.0, -590.0), 0.0).tolist() == [True]
+
+
+@pytest.mark.parametrize("radius", [100.0, 250.0, 500.0])
+def test_the_tile_that_shows_the_uav_is_always_a_candidate(radius: float) -> None:
+    tiles = _overlapping_tiles()
+    index = FaissTileIndex.build(np.ones((len(tiles), 2)), tiles)
+    rng = np.random.default_rng(0)
+    for _ in range(100):
+        truth = rng.uniform(0.0, 2400.0, 2) * (1.0, -1.0)
+        angle, offset = rng.uniform(0.0, 2.0 * math.pi), radius * rng.random()
+        prior = (truth[0] + offset * math.cos(angle), truth[1] + offset * math.sin(angle))
+        found = {
+            m.tile for m in index.search(np.ones(2), k=100, prior_xy=prior, search_radius_m=radius)
+        }
+        nearest = min(tiles, key=lambda t: math.hypot(t.x - truth[0], t.y - truth[1]))
+        assert nearest in found
+
+
+def test_saved_indexes_keep_the_tile_side(tmp_path: Path) -> None:
+    tiles = _overlapping_tiles()
+    index = FaissTileIndex.build(np.ones((len(tiles), 2)), tiles)
+    assert FaissTileIndex.load(index.save(tmp_path / "one.faiss")).tiles == tuple(tiles)
+    retriever = TileRetriever.from_descriptors({"gem": np.ones((len(tiles), 2))}, tiles)
+    assert TileRetriever.load(retriever.save(tmp_path / "all")).tiles == tuple(tiles)
+
+    # Files written before the side was stored fall back to the centre rule.
+    meta_path = tmp_path / "one.faiss.meta.npz"
+    with np.load(meta_path) as meta:
+        old = {name: meta[name] for name in meta.files if name != "tile_side_m"}
+    np.savez_compressed(meta_path, **old)
+    assert {t.side_m for t in FaissTileIndex.load(tmp_path / "one.faiss").tiles} == {0.0}
