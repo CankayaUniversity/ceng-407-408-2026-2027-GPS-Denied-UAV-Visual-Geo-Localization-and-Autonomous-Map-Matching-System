@@ -373,7 +373,9 @@ def test_regions_are_listed_with_their_problems(region_list: DataSourceRegistry)
     assert listed["04"]["photo_problem"]
 
     csv_path = region_list.context.data_dir / "uav_visloc" / "01" / "01.csv"
-    csv_path.write_text(f"filename,x,y,altitude_m,heading_deg\nf0.tif,{E0},{N0},30,5", "utf-8")
+    # Region 01 has bounds of its own, and a flight outside them is refused.
+    x, y, _ = latlon_to_utm(28.24, 112.55, epsg=EPSG)
+    csv_path.write_text(f"filename,x,y,altitude_m,heading_deg\nf0.tif,{x},{y},30,5", "utf-8")
     again = {r["id"]: r for r in region_list.get_source_info("uav_visloc")["regions"]}
     assert again["01"]["photo_problem"] is None
 
