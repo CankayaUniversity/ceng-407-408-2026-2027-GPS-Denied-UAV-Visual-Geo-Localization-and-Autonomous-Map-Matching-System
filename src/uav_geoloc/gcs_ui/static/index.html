@@ -874,6 +874,7 @@
             <span class="legend-item"><span class="swatch" style="background:#f43f5e;border-radius:50%"></span>Predicted 4-DoF Pose</span>
             <span class="legend-item"><span class="swatch" style="background:rgba(245,158,11,0.35);border:1px solid #f59e0b;border-radius:50%"></span>90% Error Circle</span>
             <span class="legend-item"><span class="swatch" style="background:transparent;border:2px dashed #38bdf8;border-radius:50%"></span>Prior + Search Radius R</span>
+            <span class="legend-item"><span class="swatch" style="background:#94a3b8;border:1px dashed #e2e8f0;border-radius:50%"></span>Old Fix + Growing Search Radius</span>
             <span class="legend-item"><span class="swatch" style="background:transparent;border:2px solid #38bdf8"></span>Top-K Candidate Tiles</span>
             <span class="legend-item"><span class="swatch" style="background:transparent;border:2px solid #facc15;border-radius:50%"></span>Clicked Point</span>
           </div>
@@ -904,6 +905,7 @@
 
         <div class="panel">
           <div id="localize-error" class="status-banner rejected hidden"></div>
+          <div id="last-fix-note" class="status-banner rejected hidden" role="status"></div>
 
           <div class="btn-row">
             <button id="btn-random" class="btn-primary" type="button">Random UAV Frame</button>
@@ -1657,6 +1659,7 @@
       staticPointId: 0,
       lastPoint: null,
       lastHeading: null,
+      lastFix: null, // last accepted position and the number of missed frames since then
       busy: false,
       pollTimer: null,
       activeJobId: null,
@@ -1889,6 +1892,65 @@
       $("field-exposure").classList.toggle("hidden", !isPhysical);
     }
 
+    // Same rule as TrackerState in pipeline.py: R = R0 + v_max * n * dt, or no radius on the full map.
+    function nextLastFix(lastFix, res, search) {
+      if (res.predicted_xy) return { xy: res.predicted_xy, missed: 0, radius_m: null };
+      if (!lastFix) return null;
+      const missed = lastFix.missed + 1;
+      const radius = search.base_m === null
+        ? null : search.base_m + search.max_speed_mps * missed * search.interval_s;
+      return { xy: lastFix.xy, missed, radius_m: radius };
+    }
+
+    function lastFixNote(fix) {
+      if (!fix || fix.missed === 0) return "";
+      const frames = fix.missed === 1 ? "1 frame" : `${fix.missed} frames`;
+      const radius = fix.radius_m === null
+        ? "The next search covers the full map."
+        : `Search radius around it: ${fix.radius_m.toFixed(0)} m.`;
+      return `No position for ${frames}. The grey marker is the last fix. ${radius}`;
+    }
+
+    function clearLastFix() {
+      state.lastFix = null;
+      $("last-fix-note").classList.toggle("hidden", true);
+    }
+
+    function trackLastFix(res, sent) {
+      state.lastFix = nextLastFix(state.lastFix, res, {
+        base_m: sent.search_radius_m,
+        max_speed_mps: sent.max_speed_mps,
+        interval_s: sent.transmission_interval_s,
+      });
+      const note = lastFixNote(state.lastFix);
+      $("last-fix-note").textContent = note;
+      $("last-fix-note").classList.toggle("hidden", !note);
+    }
+
+    function drawLastFix(svg, stroke) {
+      const fix = state.lastFix;
+      if (!fix || fix.missed === 0) return;
+      const p = utmToPixel(fix.xy[0], fix.xy[1]);
+      if (fix.radius_m !== null) {
+        svg.appendChild(svgEl("circle", {
+          cx: p.col, cy: p.row, r: metresToPx(fix.radius_m),
+          fill: "rgba(148, 163, 184, 0.08)", stroke: "#94a3b8", "stroke-width": stroke,
+          "stroke-dasharray": `${stroke * 2} ${stroke * 2}`,
+        }));
+      }
+      svg.appendChild(svgEl("circle", {
+        cx: p.col, cy: p.row, r: stroke * 2.5,
+        fill: "#94a3b8", stroke: "#e2e8f0", "stroke-width": stroke,
+      }));
+      const label = svgEl("text", {
+        x: p.col + stroke * 4, y: p.row - stroke * 3, fill: "#e2e8f0",
+        "font-size": Math.max(11, Math.round(stroke * 5)),
+        "font-family": "ui-monospace, monospace", "font-weight": "700",
+      });
+      label.textContent = `OLD (${fix.missed} missed)`;
+      svg.appendChild(label);
+    }
+
     function drawOverlay(res) {
       const svg = $("map-svg");
       svg.innerHTML = "";
@@ -1964,6 +2026,8 @@
           "stroke-width": strokeBase,
         }));
       }
+
+      drawLastFix(svg, strokeBase);
 
       // Error line between GT and predicted
       if (res.ground_truth_xy && res.predicted_xy) {
@@ -2277,6 +2341,7 @@
         });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || "Localization request failed");
+        trackLastFix(data, body);
         renderResult(data);
       } catch (err) {
         $("localize-error").textContent = `ERROR: ${err.message}`;
@@ -2643,6 +2708,7 @@
         descSel.appendChild(opt);
       }
       if (map.descriptors.includes("gem")) descSel.value = "gem";
+      clearLastFix();
       h2hOnNewScene();
       renderArtifacts(artifacts);
     }
