@@ -56,6 +56,7 @@ elif args[0] == "new":
 elif args[0] == "drivemount":
     say("Please visit:")
     say("APPROVAL")
+    say("gio: APPROVAL: Operation not supported")  # it also tries to open a browser
     sys.stdin.readline()
     tries = (home / "log").read_text().count("drivemount")
     if mode == "no_access" or (mode == "early_click" and tries == 1):

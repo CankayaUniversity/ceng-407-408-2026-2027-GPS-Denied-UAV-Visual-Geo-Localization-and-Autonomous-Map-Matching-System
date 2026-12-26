@@ -297,7 +297,8 @@ class ColabRuntime:
         process = self._open(["drivemount", "-s", SESSION])
         log: deque[str] = deque(maxlen=40)
         for line in self._lines(process):
-            found = _APPROVAL_URL.search(line)
+            # Only a line of its own: a browser error repeats the link with a ':' after it.
+            found = _APPROVAL_URL.fullmatch(line.strip())
             if not found:
                 log.append(line)
                 continue
