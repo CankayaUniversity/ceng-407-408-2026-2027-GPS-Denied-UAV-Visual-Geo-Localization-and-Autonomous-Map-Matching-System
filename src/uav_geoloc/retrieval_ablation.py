@@ -365,7 +365,8 @@ def load_uav_visloc_ablation_scenes(
                     region_id=flight.region_id,
                     split=split,
                     terrain=flight.terrain,
-                    image=f.load_image(),
+                    # preprocess_query() crops to frame_size, so the photo must already fit.
+                    image=f.load_image(max_side=cfg.frame_size),
                     x=f.x,
                     y=f.y,
                     heading_deg=f.heading_deg,
