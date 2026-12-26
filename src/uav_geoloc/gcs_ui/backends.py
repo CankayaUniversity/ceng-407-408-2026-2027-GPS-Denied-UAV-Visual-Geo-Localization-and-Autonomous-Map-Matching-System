@@ -335,7 +335,7 @@ class RemoteHTTPBackend:
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        return request_json(
+        data = request_json(
             self.base_url,
             method,
             path,
@@ -344,10 +344,16 @@ class RemoteHTTPBackend:
             timeout_s=self.timeout_s,
             name="Remote backend",
         )
+        if isinstance(data.get("backend"), dict):
+            data = {**data, "backend": self._seen_from_here(data["backend"])}
+        return data
 
     def backend_info(self) -> dict[str, Any]:
         """Fetch remote backend metadata and report ``remote_colab`` proxy mode."""
-        remote = self._request_json("GET", "/api/backend")
+        return self._seen_from_here(self._request_json("GET", "/api/backend"))
+
+    def _seen_from_here(self, remote: dict[str, Any]) -> dict[str, Any]:
+        """Turn the remote server's description of itself, which says "local", into ours."""
         return {
             "mode": "remote_colab",
             "device": str(remote.get("device", "cpu")),
