@@ -44,6 +44,7 @@ class SourceContext:
     data_dir: Path
     artifacts_dir: Path | None = None
     cache_dir: Path | None = None
+    map_cache_dir: Path | None = None
     manifest_path: Path = DEFAULT_MANIFEST_PATH
 
     def resolve(self, raw: str | Path) -> Path:
@@ -142,6 +143,7 @@ def _load_geotiff_scene(
         frames=frames,
         query_map_path=query_map_path,
         more_map_parts=more_map_parts,
+        map_cache_dir=ctx.map_cache_dir,
     )
 
 
@@ -516,12 +518,14 @@ class DataSourceRegistry:
         artifacts_dir: Path | None = None,
         manifest_path: Path = DEFAULT_MANIFEST_PATH,
         cache_dir: Path | None = None,
+        map_cache_dir: Path | None = None,
         adapters: Sequence[DataSourceAdapter] | None = None,
     ) -> None:
         self.context = SourceContext(
             data_dir=Path(data_dir),
             artifacts_dir=Path(artifacts_dir) if artifacts_dir is not None else None,
             cache_dir=Path(cache_dir) if cache_dir is not None else None,
+            map_cache_dir=Path(map_cache_dir) if map_cache_dir is not None else None,
             manifest_path=Path(manifest_path),
         )
         self._adapters: dict[str, DataSourceAdapter] = {}
