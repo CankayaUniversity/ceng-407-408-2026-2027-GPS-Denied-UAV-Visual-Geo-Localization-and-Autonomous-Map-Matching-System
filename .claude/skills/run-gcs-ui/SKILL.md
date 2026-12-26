@@ -39,7 +39,8 @@ Drive**, press **Start Colab**, open the approval link, allow access, and press 
 2. Leave **Stub extractor** off. A red bar is shown while the stub model is active.
 3. For UAV-VisLoc, set **Query frames** to **Real UAV photos** and enter the region.
 4. Press **Load Scene**. A large region can take several minutes the first time. Tile features are then cached.
-5. Click on the map to localize. Choose the matcher under Stage 3 and `roma` under Stage 4 for the full pipeline.
+5. Optional: press **Preload all models** next to Stage 3 and 4, so the first query with them is fast.
+6. Click on the map to localize. Choose the matcher under Stage 3 and `roma` under Stage 4 for the full pipeline.
 
 **Results that must not be reported as accuracy:**
 - with the stub model: its descriptors mean nothing
@@ -59,7 +60,7 @@ Drive**, press **Start Colab**, open the approval link, allow access, and press 
 | "missing heading/Phi1" or missing frames | The region's data is incomplete: run `scripts/check_dataset.py` |
 | "VLAD+PCA must be fitted on 'dev'" | VLAD is not available for a `val` scene. Use GeM or CLS |
 | `ModuleNotFoundError` in Stage 3 or 4 | The optional package is missing locally. Use Colab |
-| The first RoMa query on Colab ends with a timeout | The weights are still loading. Wait a minute and run it again |
+| The first RoMa query on Colab ends with a timeout | Press **Preload all models** and wait until it says ready |
 | Start Colab fails | Steps 5 to 7 of the `setup-colab-cli` skill |
 
 ## 6. Report
