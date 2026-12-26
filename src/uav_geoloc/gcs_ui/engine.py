@@ -82,6 +82,23 @@ def _shared_matcher(load: Callable[[], Any]) -> Any:
         return _MATCHERS[load]
 
 
+def load_all_matchers() -> dict[str, str | None]:
+    """Load every matcher now, so no later query has to. Returns the error of each, or ``None``."""
+    classes: dict[str, Callable[[], Any]] = {
+        "superpoint_lightglue": SuperPointLightGlueMatcher,
+        "loftr": LoFTRMatcher,
+        "roma": RoMaMatcher,
+    }
+    errors: dict[str, str | None] = {}
+    for name, load in classes.items():
+        try:
+            _shared_matcher(load)
+            errors[name] = None
+        except Exception as exc:  # a missing package or full memory must not stop the others
+            errors[name] = f"{type(exc).__name__}: {exc}"
+    return errors
+
+
 def _extract_grid_patches(image: np.ndarray, grid: int = 4) -> np.ndarray:
     """Compute lightweight deterministic ``(grid*grid, 6)`` RGB patch stats for offline stubs."""
     arr = image.astype(np.float64) / 255.0

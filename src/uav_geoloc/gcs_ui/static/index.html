@@ -988,6 +988,11 @@
                 <label for="ctrl-thresh">Reject Confidence Threshold <span id="val-thresh">0.00</span></label>
                 <input id="ctrl-thresh" name="confidence_threshold" type="range" min="0.0" max="0.95" step="0.05" value="0.0" />
               </div>
+              <div class="field" id="field-load-models">
+                <label for="btn-load-models">Stage 3 and 4 models (optional)</label>
+                <button id="btn-load-models" class="btn-secondary btn-compact" type="button" disabled title="Loads LightGlue, LoFTR and RoMa into memory now, so the first query with them is fast">Preload all models</button>
+                <span id="models-status" class="hint" role="status"></span>
+              </div>
             </div>
           </div>
 
@@ -2607,8 +2612,39 @@
           continue;
         }
         if (job.status === "failed") throw new Error(job.error || "unknown error");
-        if (job.status === "completed") return;
+        if (job.status === "completed") return job.result;
       }
+    }
+
+    // A job in the background, because a request through the tunnel may only take 100 s.
+    async function loadModels() {
+      const btn = $("btn-load-models");
+      const started = performance.now();
+      btn.disabled = true;
+      $("models-status").textContent = "You can go on working meanwhile.";
+      let message;
+      try {
+        const resp = await fetch("/api/models/load", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const job = await resp.json();
+        if (!resp.ok) throw new Error(job.error || `HTTP ${resp.status}`);
+        const result = await waitForSceneJob(job.job_id, (s) => { btn.textContent = `Preloading... ${s} s`; });
+        const all = Object.entries(result.models);
+        const ready = all.filter(([, error]) => error === null).map(([name]) => name);
+        const seconds = ((performance.now() - started) / 1000).toFixed(1);
+        message = [
+          ready.length ? `Ready in ${seconds} s: ${ready.join(", ")}.` : "",
+          ...all.filter(([, error]) => error !== null).map(([name, error]) => `Not loaded: ${name} (${error}).`),
+        ].filter(Boolean).join(" ");
+      } catch (err) {
+        message = `Preloading failed: ${err.message}`;
+      }
+      btn.disabled = false;
+      btn.textContent = "Preload all models";
+      $("models-status").textContent = message;
     }
 
     async function loadSelectedScene() {
@@ -3149,6 +3185,7 @@
         if (resp.ok) {
           const data = await resp.json();
           state.mode = "live";
+          $("btn-load-models").disabled = false;
           $("badge-mode").innerHTML = "Mode: <strong>Live PyTorch</strong>";
           $("map-hint").textContent = "Click anywhere on the map to run live localization";
           applyMapHeader(data.map, data.artifacts);
@@ -3706,6 +3743,7 @@
     $("ctrl-source-split").addEventListener("change", updateSwissAreas);
     $("ctrl-swiss-area").addEventListener("change", updateSwissFields);
     $("btn-load-scene").addEventListener("click", loadSelectedScene);
+    $("btn-load-models").addEventListener("click", loadModels);
 
     $("map-stage").addEventListener("click", (ev) => {
       if (!state.map) return;
