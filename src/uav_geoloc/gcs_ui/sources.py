@@ -261,6 +261,7 @@ class SwissImageSource:
                 "id": "swissimage",
                 "label": "SWISSIMAGE / Local Orthophoto",
                 "status": "ready",
+                "local_file": True,
                 "hint": f"Found GeoTIFF {rel_map} under {ctx.data_dir}.",
                 "defaults": {
                     "map_path": rel_map,
@@ -273,11 +274,9 @@ class SwissImageSource:
         return {
             "id": "swissimage",
             "label": "SWISSIMAGE / Local Orthophoto",
-            "status": "missing_files",
-            "hint": (
-                "Place a UTM GeoTIFF (e.g. ornek_harita.tif) and optional karolar.npz under "
-                "UAV_GEOLOC_DATA_DIR (or swissimage/)."
-            ),
+            "status": "ready",
+            "local_file": False,
+            "hint": "Areas are downloaded from swisstopo when they are loaded.",
             "defaults": {
                 "map_path": "ornek_harita.tif",
                 "features_path": "karolar.npz",

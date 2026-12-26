@@ -137,8 +137,13 @@ def test_data_source_registry_readiness_and_hints(tmp_path: Path) -> None:
     sources = {item["id"]: item for item in registry.list_sources()}
     assert set(sources) == {"synthetic", "swissimage", "uav_visloc", "custom_geotiff"}
     assert sources["synthetic"]["status"] == "ready"
-    assert sources["swissimage"]["status"] == "missing_files"
-    assert "UAV_GEOLOC_DATA_DIR" in sources["swissimage"]["hint"]
+    # Its areas are downloaded on demand, so it needs no local files.
+    assert (sources["swissimage"]["status"], sources["swissimage"]["local_file"]) == (
+        "ready",
+        False,
+    )
+    assert "download" in sources["swissimage"]["hint"]
+    assert sources["swissimage"]["areas"]
     assert sources["uav_visloc"]["status"] == "missing_files"
     assert sources["uav_visloc"]["splits"] == ["dev", "val"]
     assert sources["custom_geotiff"]["status"] == "missing_files"
@@ -146,7 +151,8 @@ def test_data_source_registry_readiness_and_hints(tmp_path: Path) -> None:
     # Populate a UTM GeoTIFF and re-check readiness.
     _write_tiny_utm_geotiff(data_dir / "ornek_harita.tif", size=256)
     sources_after = {item["id"]: item for item in registry.list_sources()}
-    assert sources_after["swissimage"]["status"] == "ready"
+    swiss = sources_after["swissimage"]
+    assert (swiss["status"], swiss["local_file"]) == ("ready", True)
     assert sources_after["custom_geotiff"]["status"] == "ready"
     for info in sources_after.values():
         assert "test" not in info["splits"]

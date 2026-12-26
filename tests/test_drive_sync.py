@@ -224,7 +224,7 @@ def test_registry_ignores_swissimage_test_folder(tmp_path: Path) -> None:
     test_map.parent.mkdir(parents=True)
     test_map.write_bytes(b"x")
     info = DataSourceRegistry(data_dir=tmp_path).get_source_info("swissimage")
-    assert info["status"] == "missing_files"
+    assert info["local_file"] is False
 
 
 def _make_mount(root: Path) -> Path:
