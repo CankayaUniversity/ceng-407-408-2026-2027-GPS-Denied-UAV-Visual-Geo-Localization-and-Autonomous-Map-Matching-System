@@ -140,6 +140,7 @@ class LocalizationPayload:
     altitude_m: float | None = None
     confidence: float | None = None
     error_radius_m: float | None = None
+    error_radius_calibrated: bool = False  # only a calibrated radius has 90% coverage
     horizontal_error_m: float | None = None
     elapsed_ms: float = 0.0
     descriptor: str = "gem"
@@ -150,6 +151,9 @@ class LocalizationPayload:
     stage4: dict[str, Any] | None = None
     stage5: dict[str, Any] | None = None
     frame_id: str | None = None  # set only for real UAV frames
+    requested_xy: tuple[float, float] | None = None  # the clicked point; None for random frames
+    moved_m: float | None = None  # distance from the clicked point to the frame that was used
+    map_coverage: float | None = None  # share of a rendered frame that lies on the map
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -168,6 +172,7 @@ class LocalizationPayload:
             "altitude_m": self.altitude_m,
             "confidence": self.confidence,
             "error_radius_m": self.error_radius_m,
+            "error_radius_calibrated": self.error_radius_calibrated,
             "horizontal_error_m": self.horizontal_error_m,
             "elapsed_ms": self.elapsed_ms,
             "descriptor": self.descriptor,
@@ -181,6 +186,9 @@ class LocalizationPayload:
             "stage3": self.stage3,
             "stage4": self.stage4,
             "stage5": self.stage5,
+            "requested_xy": list(self.requested_xy) if self.requested_xy is not None else None,
+            "moved_m": self.moved_m,
+            "map_coverage": self.map_coverage,
         }
         if self.frame_id is not None:
             payload["frame_id"] = self.frame_id
@@ -228,6 +236,7 @@ class LocalizationPayload:
             altitude_m=_opt_float("altitude_m"),
             confidence=_opt_float("confidence"),
             error_radius_m=_opt_float("error_radius_m"),
+            error_radius_calibrated=bool(data.get("error_radius_calibrated", False)),
             horizontal_error_m=_opt_float("horizontal_error_m"),
             elapsed_ms=float(data.get("elapsed_ms", 0.0)),
             descriptor=str(data.get("descriptor", "gem")),
@@ -238,6 +247,9 @@ class LocalizationPayload:
             stage4=dict(raw_stage4) if isinstance(raw_stage4, dict) else None,
             stage5=dict(raw_stage5) if isinstance(raw_stage5, dict) else None,
             frame_id=str(data["frame_id"]) if data.get("frame_id") is not None else None,
+            requested_xy=_xy("requested_xy"),
+            moved_m=_opt_float("moved_m"),
+            map_coverage=_opt_float("map_coverage"),
         )
 
 

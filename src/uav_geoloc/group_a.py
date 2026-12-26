@@ -33,7 +33,7 @@ from uav_geoloc.evaluation import (
     wilcoxon_signed_rank_test,
 )
 
-ANALYSIS_SCHEMA = "group_a_analysis/1"
+ANALYSIS_SCHEMA = "group_a_analysis/2"
 _ANALYSIS_KEYS = {
     "success_threshold_m",
     "alpha",
@@ -316,17 +316,16 @@ def analyse_group_a(cfg: GroupAConfig, folder: Path) -> dict[str, Any]:
             )
             entry["flight_bootstrap_95"] = [boot.lower, boot.upper]
             entry["flights"] = len({r.flight_id for r in chosen})
-            per_condition[name] = entry
-        summary[variant] = {
-            "conditions": per_condition,
-            "terrain": {k: _metrics(v) for k, v in evaluate_stratified(all_records).items()},
-            "altitude": {
+            # Per condition, so that a stratum counts each frame once.
+            entry["terrain"] = {k: _metrics(v) for k, v in evaluate_stratified(chosen).items()}
+            entry["altitude"] = {
                 k: _metrics(v)
                 for k, v in evaluate_stratified(
-                    all_records, group_by="altitude", altitude_bins=settings["altitude_bins_m"]
+                    chosen, group_by="altitude", altitude_bins=settings["altitude_bins_m"]
                 ).items()
-            },
-        }
+            }
+            per_condition[name] = entry
+        summary[variant] = {"conditions": per_condition}
 
     tests: list[dict[str, Any]] = []
 
