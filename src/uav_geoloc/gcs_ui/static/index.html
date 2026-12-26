@@ -716,7 +716,7 @@
         <span class="badge">Tiles: <strong id="badge-tiles">&mdash;</strong></span>
         <span class="badge">Model: <strong id="badge-model">&mdash;</strong></span>
         <button class="badge" id="badge-backend" type="button" aria-expanded="false" aria-controls="connection-panel" title="Connect to Colab">Backend: <strong>Detecting...</strong></button>
-        <span class="badge" id="badge-mode">Mode: <strong>detecting...</strong></span>
+        <span class="badge hidden" id="badge-mode">Mode: <strong id="mode-text"></strong></span>
         <span class="badge" id="badge-latency" title="Computing time of the backend, and the total wait including the transfer of the pictures">Latency: <strong id="status-latency">&mdash;</strong></span>
       </div>
     </div>
@@ -3301,6 +3301,12 @@
       }
     }
 
+    // Only for special modes: with a running server, the backend badge says enough.
+    function showMode(text) {
+      $("mode-text").textContent = text;
+      $("badge-mode").classList.toggle("hidden", !text);
+    }
+
     async function init() {
       renderCoverageCurve([]);
 
@@ -3311,7 +3317,6 @@
           const data = await resp.json();
           state.mode = "live";
           $("btn-load-models").disabled = false;
-          $("badge-mode").innerHTML = "Mode: <strong>Live PyTorch</strong>";
           $("map-hint").textContent = "Click anywhere on the map to run live localization";
           applyMapHeader(data.map, data.artifacts);
           await Promise.all([fetchBackendInfo(), fetchSources(), fetchConnection()]);
@@ -3328,7 +3333,7 @@
       if (conn && conn.connected) {
         pollColab();
         applyBackendBadge(null);
-        $("badge-mode").innerHTML = "Mode: <strong>Colab session lost</strong>";
+        showMode("Colab session lost");
         showConnectionPanel(true);
         showConnectionError("The Colab backend does not answer. Connect to a new session or disconnect.");
         return;
@@ -3341,9 +3346,8 @@
       state.staticPointId = 0;
 
       $("status-dot").classList.add("static");
-      const badge = $("badge-mode");
-      badge.classList.add("mode-static");
-      badge.innerHTML = "Mode: <strong>Static Snapshot (Vercel)</strong>";
+      $("badge-mode").classList.add("mode-static");
+      showMode("Static Snapshot (Vercel)");
       $("badge-backend").innerHTML = "Backend: <strong>Static Demo</strong>";
       $("map-hint").textContent = "Click any sample pin on the map (or Next Sample UAV Frame) to inspect precomputed DINOv2 results";
       $("btn-random").textContent = "Next Sample UAV Frame";
