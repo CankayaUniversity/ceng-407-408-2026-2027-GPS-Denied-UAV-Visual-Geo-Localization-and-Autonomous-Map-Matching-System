@@ -137,6 +137,7 @@ How the button works, and its other settings: `docs/colab-mcp.md`, "With the Sta
 | "Allocation refused" | Too many sessions: `colab sessions`, then stop your own with `colab stop -s <name>` |
 | "Drive credentials could not be propagated" | Approve Drive access with the same Google account as in step 3 |
 | "The Colab CLI is not installed" in the GUI on Windows | The CLI is in another WSL distribution than `Ubuntu`: set `UAV_GEOLOC_WSL_DISTRO` in `.env` |
+| "Google did not give access to Drive", or `mount failed` | The button was pressed before all steps in the browser were finished, or another Google account was chosen. Use the account of step 3 |
 | "No project folder" in the GUI | The shortcut is missing, or it was added in another account: step 5 |
 | "The shared Drive folder must contain a folder 'data'" | The ID is of another folder. Use the folder that holds `data`, or the one directly above it |
 | UAV-VisLoc is `[MISSING]` in the GUI | Started without **Use Google Drive** |

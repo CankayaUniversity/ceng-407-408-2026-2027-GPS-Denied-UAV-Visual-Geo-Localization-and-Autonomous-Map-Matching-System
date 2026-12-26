@@ -25,6 +25,11 @@ from uav_geoloc.gcs_ui.connection import BackendSwitch
 
 SESSION = "uav-gcs"
 GPUS = ("T4", "L4", "A100")
+APPROVAL_TRIES = 3
+NO_ACCESS = (
+    "Google did not give access to Drive. Finish every step in the browser, with the same account "
+    "as the Colab CLI, before you press the button."
+)
 IDLE_MINUTES = 60
 CONNECT_TIMEOUT_S = 90.0  # a new tunnel address takes a moment until it can be reached
 REPO_URL = (
@@ -35,6 +40,7 @@ SERVE_ARGS = ("--with-lightglue", "--with-roma", "--with-baselines")
 SETUP_HINT = "See .claude/skills/setup-colab-cli/SKILL.md."
 
 _BACKEND_URL = re.compile(r"^UAV_GEOLOC_COLAB_BACKEND_URL=(\S+)")
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _APPROVAL_URL = re.compile(r"https://accounts\.google\.com/\S+")
 _FOLDER_ID = re.compile(r"[\w-]{10,}")
 _ACTIVE = ("starting", "approval", "running", "stopping")
@@ -269,12 +275,24 @@ class ColabRuntime:
     def _lines(self, process: subprocess.Popen[bytes]) -> Iterator[str]:
         assert process.stdout is not None
         for raw in process.stdout:
-            yield raw.decode("utf-8", "replace").rstrip()
+            yield _ANSI.sub("", raw.decode("utf-8", "replace")).rstrip()
         process.wait()
         if self._cancel.is_set():
             raise _Cancelled
 
     def _mount_drive(self) -> None:
+        """Mount Drive; if Google refuses, ask for the approval again on the same runtime."""
+        prompt = "Waiting for access to Google Drive"
+        for _ in range(APPROVAL_TRIES):
+            log = self._try_mount(prompt)
+            if any("ounted at" in line for line in log):
+                return
+            if not any("could not be propagated" in line for line in log):
+                raise ColabError(f"Google Drive was not mounted: {_last_lines(log)}")
+            prompt = f"{NO_ACCESS} Open the new link and try again"
+        raise ColabError(NO_ACCESS)
+
+    def _try_mount(self, prompt: str) -> list[str]:
         self._enter("Mounting Google Drive")
         process = self._open(["drivemount", "-s", SESSION])
         log: deque[str] = deque(maxlen=40)
@@ -285,10 +303,9 @@ class ColabRuntime:
                 continue
             with self._lock:
                 if not self._cancel.is_set():
-                    self._state, self._step = "approval", "Waiting for access to Google Drive"
+                    self._state, self._step = "approval", prompt
                     self._approval_url = found.group(0)
-        if process.returncode != 0 or not any("ounted at" in line for line in log):
-            raise ColabError(f"Google Drive was not mounted: {_last_lines(log)}")
+        return list(log)
 
     def _serve(self, use_drive: bool, folder_id: str) -> None:
         self._enter("Getting the code")

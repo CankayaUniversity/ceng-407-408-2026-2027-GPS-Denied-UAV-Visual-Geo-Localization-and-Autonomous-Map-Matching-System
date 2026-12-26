@@ -57,6 +57,14 @@ elif args[0] == "drivemount":
     say("Please visit:")
     say("APPROVAL")
     sys.stdin.readline()
+    tries = (home / "log").read_text().count("drivemount")
+    if mode == "no_access" or (mode == "early_click" and tries == 1):
+        say("[colab] Drive credentials could not be propagated (HTTP 400).")
+        say("\\x1b[0;31mValueError\\x1b[0m: mount failed")
+        sys.exit(0)
+    if mode == "mount_error":
+        say("\\x1b[0;31mValueError\\x1b[0m: mount failed")
+        sys.exit(0)
     say("Mounted at /content/drive")
 elif args[0] == "exec":
     (home / "script").write_text(sys.stdin.read(), encoding="utf-8")
@@ -171,6 +179,37 @@ def test_drive_waits_for_the_approval(setup: Setup, monkeypatch: pytest.MonkeyPa
     assert TOKEN not in json.dumps(info)
     with pytest.raises(BackendError, match="not waiting"):
         setup.colab.update({"action": "confirm_drive"})
+
+
+def test_approval_can_be_repeated_without_a_new_runtime(setup: Setup) -> None:
+    """Regression: pressing the button before access was given ended the whole runtime."""
+    setup.mode("early_click")
+    setup.colab.update({"action": "start", "use_drive": True})
+    assert "did not give access" not in setup.wait("approval", "failed")["step"]
+    setup.colab.update({"action": "confirm_drive"})
+    info = setup.wait("approval", "failed")
+    assert (info["state"], info["approval_url"]) == ("approval", APPROVAL)
+    assert "did not give access" in info["step"]
+    setup.colab.update({"action": "confirm_drive"})
+    assert setup.wait("running", "failed")["state"] == "running"
+    assert setup.commands() == ["sessions", "status", "new", "drivemount", "drivemount", "exec"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "tries", "message"),
+    [("no_access", 3, "did not give access"), ("mount_error", 1, "ValueError: mount failed")],
+)
+def test_failed_mount_is_explained(setup: Setup, mode: str, tries: int, message: str) -> None:
+    setup.mode(mode)
+    setup.colab.update({"action": "start", "use_drive": True})
+    for _ in range(tries):
+        assert setup.wait("approval", "failed")["state"] == "approval"
+        setup.colab.update({"action": "confirm_drive"})
+    info = setup.wait("failed")
+    assert message in info["error"]
+    assert "\x1b" not in info["error"]
+    assert setup.commands().count("drivemount") == tries
+    assert not (setup.home / "session").exists()
 
 
 def test_left_over_runtime_is_used_again(setup: Setup) -> None:
