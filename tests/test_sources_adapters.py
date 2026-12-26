@@ -10,7 +10,12 @@ import rasterio
 from rasterio.transform import from_origin
 
 from uav_geoloc.config import ConditionConfig, DatasetConfig, ExperimentConfig, RetrievalConfig
-from uav_geoloc.data import TestSplitAccessError, latlon_to_utm, read_rgb_image
+from uav_geoloc.data import (
+    TestSplitAccessError,
+    latlon_to_utm,
+    mean_flight_altitude_m,
+    read_rgb_image,
+)
 from uav_geoloc.datasets.swissimage import render_georeferenced_frame
 from uav_geoloc.gcs_ui import engine as engine_module
 from uav_geoloc.gcs_ui.engine import GCSSceneEngine, make_offline_stub_extractor
@@ -134,6 +139,16 @@ def test_map_crops_stay_the_default(registry: DataSourceRegistry) -> None:
     result = scene.localize_at(map_col=200, map_row=200, heading_deg=15.0, seed=0)
     assert result.ground_truth_heading_deg == 15.0
     assert "frame_id" not in result.to_dict()
+
+
+def test_map_crops_use_the_flight_altitude(registry: DataSourceRegistry) -> None:
+    """Regression: a fixed 80 m gave a large map tens of thousands of tiles."""
+    params = {"split": "dev"}
+    crops = registry.load_scene("uav_visloc", params=params)
+    real = registry.load_scene("uav_visloc", params={**params, "query_frames": "real"})
+    assert crops.altitude_m == pytest.approx(30.0)
+    assert crops.tiles == real.tiles
+    assert mean_flight_altitude_m(Path("missing.csv"), Path("missing")) is None
 
 
 def test_real_frames_use_recorded_pose(registry: DataSourceRegistry) -> None:
