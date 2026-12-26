@@ -38,6 +38,8 @@ The defaults work for a first start. Then:
 - `git check-ignore .env` must print `.env`.
 - This repository is public. Folder links and IDs, tokens and other private values belong **only** in `.env`: never
   in code, docs, `.env.example`, commits, issues or pull requests.
+- The team's Drive folder: `UAV_GEOLOC_DRIVE_FOLDER_ID` is only needed for the team's data. How to get the ID, set it
+  and check it: `setup-colab-cli` skill, "Connect the team's Drive folder".
 - Agents: ask the human for private values that are needed, and do not repeat them in your report.
 
 ## 4. Commit hook
