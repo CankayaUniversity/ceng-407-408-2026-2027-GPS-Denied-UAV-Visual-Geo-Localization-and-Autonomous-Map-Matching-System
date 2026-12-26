@@ -382,26 +382,30 @@ def test_remote_http_backend_proxy_auth_and_error_handling(
 
     def _fake_urlopen(req: Any, timeout: float = 0.0) -> _FakeHTTPResponse:
         assert timeout == 12.0
+        # The remote server describes itself as local.
+        own_view = {
+            "mode": "local",
+            "device": "cuda",
+            "remote_url": None,
+            "capabilities": {"faiss": True},
+        }
         body = json.loads(req.data.decode("utf-8")) if req.data else None
         auth = req.get_header("Authorization")
         seen_requests.append((req.get_method(), req.full_url, auth, body))
         if req.full_url.endswith("/api/backend"):
-            return _FakeHTTPResponse(
-                {
-                    "mode": "local",
-                    "device": "cuda",
-                    "remote_url": None,
-                    "capabilities": {"faiss": True},
-                }
-            )
+            return _FakeHTTPResponse(own_view)
         if req.full_url.endswith("/api/sources"):
             return _FakeHTTPResponse({"sources": [{"id": "synthetic", "status": "ready"}]})
         if req.full_url.endswith("/api/scene/load"):
-            return _FakeHTTPResponse({"map": {"name": "remote"}, "source": {"id": "synthetic"}})
+            return _FakeHTTPResponse(
+                {"map": {"name": "remote"}, "source": {"id": "synthetic"}, "backend": own_view}
+            )
         if req.full_url.endswith("/api/localize"):
             return _FakeHTTPResponse({"status": "ok", "predicted_xy": [10.0, 20.0]})
         if req.full_url.endswith("/api/state"):
-            return _FakeHTTPResponse({"map": {"name": "remote"}, "artifacts": []})
+            return _FakeHTTPResponse(
+                {"map": {"name": "remote"}, "artifacts": [], "backend": own_view}
+            )
         if req.full_url.endswith("/api/artifacts"):
             return _FakeHTTPResponse({"artifacts": []})
         raise urllib.error.HTTPError(
@@ -434,8 +438,13 @@ def test_remote_http_backend_proxy_auth_and_error_handling(
     assert remote.state()["map"]["name"] == "remote"
     assert remote.list_artifacts() == []
 
+    # Regression: the page showed "Local CUDA" after a map was loaded on Colab.
+    assert remote.load_scene({"source": "synthetic"})["backend"] == info
+    assert remote.state()["backend"] == info
+    assert remote.forward("GET", "/api/state", None)["backend"] == info
+
     # Verify Bearer auth header attached to every proxied call.
-    assert len(seen_requests) == 6
+    assert len(seen_requests) == 9
     assert all(auth == "Bearer secret-token-123" for _, _, auth, _ in seen_requests)
 
     # Error handling: HTTP error -> BackendError with status code; timeout -> 504 status.
