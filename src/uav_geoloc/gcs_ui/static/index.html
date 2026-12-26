@@ -831,12 +831,13 @@
         </div>
       </div>
       <label class="check-inline" for="ctrl-source-stub">
-        <input id="ctrl-source-stub" type="checkbox" checked />
+        <input id="ctrl-source-stub" type="checkbox" />
         <span>Stub extractor</span>
       </label>
       <button id="btn-load-scene" class="btn-primary btn-compact" type="button">Load Scene</button>
       <span id="source-error" class="source-hint hidden"></span>
     </div>
+    <div id="stub-warning" class="status-banner rejected hidden" role="status">Stub model active: the results only test the interface and say nothing about accuracy. Untick "Stub extractor" and press Load Scene to use DINOv2.</div>
   </header>
 
   <nav class="tab-bar" role="tablist" aria-label="GCS Workbench Views">
@@ -2475,6 +2476,11 @@
       }
     }
 
+    // VLAD is fitted while loading, which is only allowed on dev.
+    function sceneDescriptors(useStub, split) {
+      return !useStub && split === "dev" ? ["cls", "gem", "vlad"] : ["cls", "gem"];
+    }
+
     async function loadSelectedScene() {
       if (state.mode !== "live") return;
       const source = $("ctrl-source").value;
@@ -2494,7 +2500,7 @@
           body: JSON.stringify({
             source,
             params,
-            descriptors: useStub ? ["cls", "gem"] : ["cls", "gem", "vlad"],
+            descriptors: sceneDescriptors(useStub, params.split),
             use_stub: useStub,
             async: true,
           }),
@@ -2569,8 +2575,17 @@
       }
     }
 
+    // Load Scene without any change must load the same scene again.
+    function syncSceneControls(map) {
+      const stub = map.model_name === "stub-offline";
+      $("ctrl-source-stub").checked = stub;
+      $("stub-warning").classList.toggle("hidden", !stub);
+      if (map.name.startsWith("synthetic_")) $("ctrl-map-size").value = map.width;
+    }
+
     function applyMapHeader(map, artifacts) {
       state.map = map;
+      syncSceneControls(map);
       $("badge-map").textContent = map.name;
       $("badge-crs").textContent = map.epsg ? `UTM EPSG:${map.epsg}` : "Local Metric";
       $("badge-tiles").textContent = String(map.num_tiles);
