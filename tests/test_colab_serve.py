@@ -57,9 +57,19 @@ def drive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_drive_root_precedence(drive: Path, tmp_path: Path) -> None:
     default = drive / "MyDrive" / "uav-geoloc"
     assert serve.resolve_drive_root(None, None, drive) == default
-    assert serve.resolve_drive_root(None, "abc_-1", drive) == default  # no shortcut to it
+    with pytest.raises(FileNotFoundError, match="shortcut"):
+        serve.resolve_drive_root(None, "abc_-1", drive)  # never uses another folder instead
     shared = drive / ".shortcut-targets-by-id" / "abc_-1" / "Team folder"
     shared.mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="folder 'data'"):
+        serve.resolve_drive_root(None, "abc_-1", drive)  # never write into any other folder
+    (shared / "Notes").mkdir()
+    (shared / "colab" / "data").mkdir(parents=True)
+    assert serve.resolve_drive_root(None, "abc_-1", drive) == shared / "colab"
+    (shared / "colab 2" / "data").mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="exactly one"):
+        serve.resolve_drive_root(None, "abc_-1", drive)
+    (shared / "data").mkdir()
     assert serve.resolve_drive_root(None, "abc_-1", drive) == shared
     assert serve.resolve_drive_root(tmp_path, "abc_-1", drive) == tmp_path
     with pytest.raises(FileNotFoundError):
@@ -119,6 +129,7 @@ def test_plan_binds_drive_and_hides_the_token() -> None:
     assert plan.env["UAV_GEOLOC_CACHE_DIR"] == str(Path("root/cache/features"))
     assert plan.env["UAV_GEOLOC_ARTIFACTS_DIR"] == str(Path("root/artifacts"))
     assert plan.env["TORCH_HOME"] == str(Path("root/cache/torch"))
+    assert plan.env["UAV_GEOLOC_MAP_CACHE_DIR"] == str(Path("ws/map-copies"))
     assert plan.env["UAV_GEOLOC_SUPERGLUE_DIR"] == "superglue"
     assert plan.env["UAV_GEOLOC_COLAB_BACKEND_URL"] == ""  # never forwards to itself
     assert plan.env["UAV_GEOLOC_COLAB_TOKEN"] == TOKEN
@@ -261,6 +272,13 @@ def test_server_and_tunnel_are_stopped_together(
     assert len(started) == 2
     assert all(p.poll() is not None for p in started)
     assert "UAV_GEOLOC_COLAB_BACKEND_URL=https://fake-name" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("code", "message"), [(None, "tunnel"), (-9, "memory was full"), (1, "exit code 1")]
+)
+def test_the_end_of_a_program_is_explained(code: int | None, message: str) -> None:
+    assert message in serve.describe_end(code)
 
 
 def test_failed_server_start_is_reported(tmp_path: Path) -> None:

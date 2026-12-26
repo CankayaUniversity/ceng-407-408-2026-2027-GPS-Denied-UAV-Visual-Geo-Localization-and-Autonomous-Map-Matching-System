@@ -72,8 +72,8 @@ def resolve_drive_root(
 ) -> Path:
     """Find the project folder on the mounted Drive.
 
-    Order: ``explicit``; the shared folder with ``folder_id``, which needs a shortcut to it
-    anywhere in "My Drive"; the default folder in "My Drive".
+    Order: ``explicit``; the project folder in the shared folder with ``folder_id``, which needs a
+    shortcut to it anywhere in "My Drive"; the default folder in "My Drive" if no ID is set.
     """
     if explicit is not None:
         if not explicit.is_dir():
@@ -85,9 +85,12 @@ def resolve_drive_root(
             raise ValueError("UAV_GEOLOC_DRIVE_FOLDER_ID must be the plain folder ID, not a link")
         shared = mount_point / ".shortcut-targets-by-id" / folder_id
         if shared.is_dir():
-            folders = [p for p in sorted(shared.iterdir()) if p.is_dir()]
-            if len(folders) == 1:
-                return folders[0]
+            return _project_folder(shared)
+        # Never fall back to another folder: features and results would be saved there.
+        raise FileNotFoundError(
+            "The shared Drive folder in UAV_GEOLOC_DRIVE_FOLDER_ID was not found. Add a shortcut "
+            "to it to 'My Drive' of the account you approve, or check the ID in .env."
+        )
     if default.is_dir():
         return default
     raise FileNotFoundError(
@@ -96,12 +99,35 @@ def resolve_drive_root(
     )
 
 
+def _project_folder(shared: Path) -> Path:
+    """Find the folder that holds ``data``: the shared folder itself, or one directly inside it.
+
+    Other folders are refused, because results and caches are written to the project folder.
+    """
+    tops = [p for p in sorted(shared.iterdir()) if p.is_dir()]
+    if len(tops) == 1:
+        top = tops[0]
+        if any((top / name).is_dir() for name in ("data", "uav_visloc", "swissimage")):
+            return top
+        inside = [p for p in sorted(top.iterdir()) if (p / "data").is_dir()]
+        if len(inside) == 1:
+            return inside[0]
+    raise FileNotFoundError(
+        "The shared Drive folder must contain a folder 'data', directly or in exactly one of its "
+        "folders. Share the project folder itself, or pass --drive-root."
+    )
+
+
 def drive_environment(drive_root: Path, workspace: Path) -> dict[str, str]:
-    """Return the runtime paths: data through the workspace, everything written goes to Drive."""
+    """Return the runtime paths: data through the workspace, results and features go to Drive.
+
+    Copies of maps take several GB, so they stay on the runtime's own disk.
+    """
     return {
         "UAV_GEOLOC_DATA_DIR": str(workspace / "data"),
         "UAV_GEOLOC_CACHE_DIR": str(drive_root / "cache" / "features"),
         "UAV_GEOLOC_ARTIFACTS_DIR": str(drive_root / "artifacts"),
+        "UAV_GEOLOC_MAP_CACHE_DIR": str(workspace / "map-copies"),
     }
 
 
@@ -278,6 +304,15 @@ def stop(processes: Sequence[subprocess.Popen[str]]) -> None:
             process.kill()
 
 
+def describe_end(server_code: int | None) -> str:
+    """Say which program ended; ``None`` means the server still runs, so it was the tunnel."""
+    if server_code is None:
+        return "The tunnel stopped"
+    if server_code == -9:  # SIGKILL, on Linux sent when memory runs out
+        return "The server was killed, probably because the memory was full"
+    return f"The server stopped with exit code {server_code}"
+
+
 def serve_plan(plan: ServePlan, repo_root: Path, *, serve: str, port: int, workspace: Path) -> None:
     """Start the server and the tunnel, and block until one of them ends."""
     token = plan.env["UAV_GEOLOC_COLAB_TOKEN"]
@@ -302,8 +337,7 @@ def serve_plan(plan: ServePlan, repo_root: Path, *, serve: str, port: int, works
         )
         while all(p.poll() is None for p in processes):
             time.sleep(1.0)
-        ended = "server" if processes[0].poll() is not None else "tunnel"
-        raise RuntimeError(f"The {ended} stopped")
+        raise RuntimeError(describe_end(processes[0].poll()))
     finally:
         stop(processes)
 
