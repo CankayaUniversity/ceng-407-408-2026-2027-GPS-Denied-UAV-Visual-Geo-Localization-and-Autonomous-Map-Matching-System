@@ -81,6 +81,9 @@
     }
     .badge strong { color: var(--text); }
     .badge.mode-static { border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
+    button.badge { font-family: inherit; cursor: pointer; }
+    button.badge:hover:not(:disabled) { border-color: var(--text); }
+    button.badge:disabled { cursor: default; }
     .badge.backend-colab { border-color: rgba(167, 139, 250, 0.6); color: #ddd6fe; }
     .badge.backend-cuda { border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
     .badge.backend-cpu { border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
@@ -105,6 +108,7 @@
     .source-group label { font-weight: 600; white-space: nowrap; }
     .source-bar select,
     .source-bar input[type="text"],
+    .source-bar input[type="password"],
     .source-bar input[type="number"] {
       width: auto;
       min-width: 110px;
@@ -123,6 +127,8 @@
       margin-left: auto;
       max-width: 440px;
     }
+
+    #conn-hint { color: var(--muted); margin-left: 0; }
 
     .tab-bar {
       display: flex;
@@ -463,6 +469,7 @@
     }
     select,
     input[type="text"],
+    input[type="password"],
     input[type="number"] {
       background: var(--panel);
       color: var(--text);
@@ -732,10 +739,25 @@
         <span class="badge">CRS: <strong id="badge-crs">&mdash;</strong></span>
         <span class="badge">Tiles: <strong id="badge-tiles">&mdash;</strong></span>
         <span class="badge">Model: <strong id="badge-model">&mdash;</strong></span>
-        <span class="badge" id="badge-backend">Backend: <strong>Detecting...</strong></span>
+        <button class="badge" id="badge-backend" type="button" aria-expanded="false" aria-controls="connection-panel" title="Connect to Colab">Backend: <strong>Detecting...</strong></button>
         <span class="badge" id="badge-mode">Mode: <strong>detecting...</strong></span>
         <span class="badge" id="badge-latency">Latency: <strong id="status-latency">&mdash;</strong></span>
       </div>
+    </div>
+
+    <div class="source-bar hidden" id="connection-panel">
+      <div class="source-group">
+        <label for="conn-url">Colab address</label>
+        <input id="conn-url" type="text" autocomplete="off" spellcheck="false" placeholder="address printed by the notebook" style="width:300px;" />
+      </div>
+      <div class="source-group">
+        <label for="conn-token">Access token</label>
+        <input id="conn-token" type="password" autocomplete="off" style="width:200px;" />
+      </div>
+      <button id="btn-conn-connect" class="btn-primary btn-compact" type="button">Connect</button>
+      <button id="btn-conn-disconnect" class="btn-secondary btn-compact" type="button" disabled>Disconnect</button>
+      <span class="source-hint" id="conn-hint">Run notebooks/colab_runtime.ipynb on a Colab GPU. Its last cell prints both values.</span>
+      <span class="source-hint hidden" id="conn-error" role="alert"></span>
     </div>
 
     <div class="source-bar">
@@ -2243,6 +2265,62 @@
       }
     }
 
+    function showConnectionPanel(open) {
+      $("connection-panel").classList.toggle("hidden", !open);
+      $("badge-backend").setAttribute("aria-expanded", String(open));
+    }
+
+    function showConnectionError(message) {
+      $("conn-error").textContent = message;
+      $("conn-error").classList.toggle("hidden", !message);
+    }
+
+    // Returns null on servers without this endpoint and on the static site.
+    async function fetchConnection() {
+      try {
+        const resp = await fetch("/api/connection");
+        if (!resp.ok) return null;
+        const conn = await resp.json();
+        $("conn-url").value = conn.url || "";
+        $("btn-conn-connect").disabled = !conn.switchable;
+        $("btn-conn-disconnect").disabled = !conn.can_disconnect;
+        return conn;
+      } catch (_err) {
+        return null;
+      }
+    }
+
+    async function changeConnection(url, token) {
+      const buttons = [$("btn-conn-connect"), $("btn-conn-disconnect")];
+      const before = buttons.map((b) => b.disabled);
+      buttons.forEach((b) => { b.disabled = true; });
+      showConnectionError("");
+      try {
+        const resp = await fetch("/api/connection", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, token }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        // Scene, sources and jobs all belong to the old backend, so start afresh.
+        location.reload();
+      } catch (err) {
+        showConnectionError(`Failed: ${err.message}`);
+        buttons.forEach((b, i) => { b.disabled = before[i]; });
+      }
+    }
+
+    function connectBackend() {
+      const url = $("conn-url").value.trim();
+      const token = $("conn-token").value.trim();
+      if (!url || !token) {
+        showConnectionError("Enter the address and the token.");
+        return;
+      }
+      changeConnection(url, token);
+    }
+
     async function fetchBackendInfo() {
       try {
         const resp = await fetch("/api/backend");
@@ -2374,6 +2452,29 @@
       return params;
     }
 
+    async function waitForSceneJob(jobId, onWait) {
+      const started = Date.now();
+      let failures = 0;
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        onWait(Math.round((Date.now() - started) / 1000));
+        let job;
+        try {
+          const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+          job = await resp.json();
+          if (!resp.ok) throw new Error(job.error || `HTTP ${resp.status}`);
+          failures = 0;
+        } catch (err) {
+          // A tunnel can drop single requests while the load goes on.
+          failures += 1;
+          if (failures >= 5) throw err;
+          continue;
+        }
+        if (job.status === "failed") throw new Error(job.error || "unknown error");
+        if (job.status === "completed") return;
+      }
+    }
+
     async function loadSelectedScene() {
       if (state.mode !== "live") return;
       const source = $("ctrl-source").value;
@@ -2395,10 +2496,18 @@
             params,
             descriptors: useStub ? ["cls", "gem"] : ["cls", "gem", "vlad"],
             use_stub: useStub,
+            async: true,
           }),
         });
-        const data = await resp.json();
+        let data = await resp.json();
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        // An older backend on Colab answers with the scene itself instead of a job.
+        if (data.job_id) {
+          await waitForSceneJob(data.job_id, (s) => { btn.textContent = `Loading... ${s} s`; });
+          const stateResp = await fetch("/api/state");
+          data = await stateResp.json();
+          if (!stateResp.ok) throw new Error(data.error || `HTTP ${stateResp.status}`);
+        }
         if (data.backend) applyBackendBadge(data.backend);
         if (data.map) applyMapHeader(data.map, data.artifacts || state.artifacts);
         await runLocalization(null, null);
@@ -2871,7 +2980,7 @@
         "toggle-rotation", "ctrl-rotation-mode", "ctrl-rotation-deg",
         "toggle-tilt", "toggle-alt", "toggle-defocus", "toggle-motion",
         "toggle-bright", "toggle-noise", "toggle-comms",
-        "btn-load-scene", "ctrl-source", "ctrl-source-split", "ctrl-source-stub",
+        "badge-backend", "btn-load-scene", "ctrl-source", "ctrl-source-split", "ctrl-source-stub",
         "btn-run-sweep", "btn-compare", "btn-export-config",
         "btn-h2h-refresh", "btn-h2h-connect", "btn-h2h-export", "btn-h2h-random",
         "btn-h2h-rerun", "btn-h2h-sweep",
@@ -2907,12 +3016,22 @@
           $("badge-mode").innerHTML = "Mode: <strong>Live PyTorch</strong>";
           $("map-hint").textContent = "Click anywhere on the map to run live localization";
           applyMapHeader(data.map, data.artifacts);
-          await Promise.all([fetchBackendInfo(), fetchSources()]);
+          await Promise.all([fetchBackendInfo(), fetchSources(), fetchConnection()]);
           await runLocalization(null, null);
           return;
         }
       } catch (_err) {
         // Fall through to static bundle
+      }
+
+      // The page comes from a live server whose Colab session is gone: offer to reconnect.
+      const conn = await fetchConnection();
+      if (conn && conn.connected) {
+        applyBackendBadge(null);
+        $("badge-mode").innerHTML = "Mode: <strong>Colab session lost</strong>";
+        showConnectionPanel(true);
+        showConnectionError("The Colab backend does not answer. Connect to a new session or disconnect.");
+        return;
       }
 
       const resp = await fetch("./demo_data.json");
@@ -3425,6 +3544,15 @@
     // Event wiring
     $("tab-inspector").addEventListener("click", () => switchTab("inspector"));
     $("tab-sweep").addEventListener("click", () => switchTab("sweep"));
+
+    $("badge-backend").addEventListener("click", () => {
+      showConnectionPanel($("connection-panel").classList.contains("hidden"));
+    });
+    $("btn-conn-connect").addEventListener("click", connectBackend);
+    $("conn-token").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !$("btn-conn-connect").disabled) connectBackend();
+    });
+    $("btn-conn-disconnect").addEventListener("click", () => changeConnection("", ""));
 
     $("ctrl-source").addEventListener("change", updateSourceHint);
     $("ctrl-source-split").addEventListener("change", updateSwissAreas);

@@ -243,11 +243,15 @@ The scenes, models and datasets run on Colab; the GUI runs on your machine and s
    UAV_GEOLOC_COLAB_TOKEN=<token>
    ```
 
-2. Paste them into the untracked `.env` on your machine and start the GUI:
+2. Start the GUI on your machine, click the **Backend** badge at the top, enter the address and the token
+   and press **Connect**. **Disconnect** returns to the local scene.
 
    ```bash
    uv run python scripts/launch_gcs_ui.py
    ```
+
+   The token stays in the memory of the local server, so enter it again after a restart. To connect at
+   every start instead, paste the two lines into the untracked `.env` on your machine.
 
 What the script does:
 
@@ -261,8 +265,9 @@ What the script does:
   made each time. The address always changes. Anyone with both can use your session, so do not share
   them, and never commit the notebook with outputs.
 - **Tunnel:** a Cloudflare quick tunnel, meant for testing. A single request may take at most about
-  100 s. If loading a large scene runs into that limit, the backend keeps working: wait a little and
-  reload the page.
+  100 s. Scenes load in the background, so they may take longer than that.
+- **Lost session:** if Colab stops, reload the page. The panel opens, to connect to a new session or
+  disconnect.
 - `--serve worker` starts only the baseline worker for the comparison tab, for scenes that run on your
   own machine. `--dry-run` shows the folders and commands. `--skip-install` is for repeat runs.
 
