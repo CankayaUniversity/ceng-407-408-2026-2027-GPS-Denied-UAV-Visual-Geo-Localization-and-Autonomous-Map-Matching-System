@@ -10,13 +10,14 @@ import numpy as np
 import pytest
 import rasterio
 import torch
+from gcs_page import run_page_functions
 from rasterio.transform import from_origin
 
 from uav_geoloc import maps
 from uav_geoloc.config import resolve_paths
 from uav_geoloc.features import DinoV2Extractor
+from uav_geoloc.gcs_ui import LocalBackend, load_index_html, saved_files
 from uav_geoloc.gcs_ui import engine as engine_module
-from uav_geoloc.gcs_ui import load_index_html
 from uav_geoloc.gcs_ui.jobs import SweepJobManager
 from uav_geoloc.gcs_ui.sources import DataSourceRegistry
 from uav_geoloc.gcs_ui.steps import report_step
@@ -103,6 +104,20 @@ def fits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return calls
 
 
+@pytest.fixture
+def passes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Record how many images go through the model in each batch."""
+    batches: list[int] = []
+    original = DinoV2Extractor.forward_tokens
+
+    def counted(self: DinoV2Extractor, images: list[np.ndarray]) -> Any:
+        batches.append(len(images))
+        return original(self, images)
+
+    monkeypatch.setattr(DinoV2Extractor, "forward_tokens", counted)
+    return batches
+
+
 def _load(registry: DataSourceRegistry, tmp_path: Path) -> engine_module.GCSSceneEngine:
     return registry.load_scene(
         "custom_geotiff",
@@ -169,3 +184,85 @@ def test_job_shows_its_current_step() -> None:
     assert job is not None
     assert job["step"] == "Reading the map"
     assert "job.step" in load_index_html().decode("utf-8")
+
+
+# ---------- a shared folder that loses files ----------
+
+
+@pytest.fixture
+def two_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataSourceRegistry:
+    monkeypatch.setattr(saved_files, "_EXPECTED", set())
+    _write_map(tmp_path / "map.tif")
+    return DataSourceRegistry(
+        data_dir=tmp_path, cache_dir=tmp_path / "drive", map_cache_dir=tmp_path / "own"
+    )
+
+
+def test_features_are_reused_after_the_shared_folder_lost_them(
+    two_folders: DataSourceRegistry, tmp_path: Path, fits: list[int], passes: list[int]
+) -> None:
+    """Regression: Drive dropped the new files, so every load computed them again."""
+    first = _load(two_folders, tmp_path)
+    shared = sorted(p.name for p in (tmp_path / "drive").iterdir())
+    assert len(shared) == 2
+    assert saved_files.lost_files() == []
+    for file in (tmp_path / "drive").iterdir():
+        file.unlink()
+    assert saved_files.lost_files() == shared
+
+    passes.clear()
+    again = _load(two_folders, tmp_path)
+    assert (len(fits), passes) == (1, [])
+    for name, values in first.tile_descriptors.items():
+        np.testing.assert_array_equal(values, again.tile_descriptors[name])
+    assert saved_files.lost_files() == shared
+    info = LocalBackend(again).backend_info()
+    assert info["lost_files"] == shared
+
+
+def test_shared_features_are_used_on_a_new_computer(
+    two_folders: DataSourceRegistry, tmp_path: Path, fits: list[int], passes: list[int]
+) -> None:
+    _load(two_folders, tmp_path)
+    shutil.rmtree(tmp_path / "own")
+    passes.clear()
+    _load(two_folders, tmp_path)
+    assert (len(fits), passes) == (1, [])
+
+
+def test_load_works_when_the_shared_folder_cannot_be_written(
+    two_folders: DataSourceRegistry, tmp_path: Path, fits: list[int]
+) -> None:
+    (tmp_path / "drive").write_text("not a folder")
+    _load(two_folders, tmp_path)
+    _load(two_folders, tmp_path)
+    assert len(fits) == 1
+    assert len(saved_files.lost_files()) == 2
+
+
+def test_tiles_go_through_the_model_once(
+    tmp_path: Path, fits: list[int], passes: list[int]
+) -> None:
+    """Regression: DINOv2 ran over all tiles for the VLAD fit, and again for the features."""
+    _write_map(tmp_path / "map.tif")
+    engine = _load(DataSourceRegistry(data_dir=tmp_path), tmp_path)
+    assert sum(passes) == len(engine.tiles)
+
+    assert isinstance(engine.extractor, DinoV2Extractor)
+    crops = [engine.map_image[t.row : t.row + t.size, t.col : t.col + t.size] for t in engine.tiles]
+    direct = engine_module._describe_batched(engine.extractor, crops)
+    for name in ("gem", "vlad"):
+        np.testing.assert_array_equal(engine.tile_descriptors[name], direct[name])
+
+
+def test_page_warns_about_lost_files(tmp_path: Path) -> None:
+    body = """
+      showLostFiles({ lost_files: ["a.npz", "b.npz"] });
+      const banner = elements["lost-files-warning"];
+      const shown = [banner.hidden, banner.textContent];
+      showLostFiles({ mode: "local" });
+      console.log(JSON.stringify([...shown, banner.hidden]));
+    """
+    hidden, text, hidden_later = run_page_functions(tmp_path, ("showLostFiles",), body)
+    assert (hidden, hidden_later) == (False, True)
+    assert "2 saved files" in text

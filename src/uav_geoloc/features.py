@@ -394,6 +394,19 @@ class DinoV2Extractor:
         patches = out["x_norm_patchtokens"].float().cpu().numpy()
         return cls, patches
 
+    def forward_all_tokens(
+        self, images: list[np.ndarray], *, batch_size: int = 16
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Run ``forward_tokens`` in batches and join the results."""
+        batches = [
+            self.forward_tokens(images[i : i + batch_size])
+            for i in range(0, len(images), batch_size)
+        ]
+        return (
+            np.concatenate([cls for cls, _ in batches], axis=0),
+            np.concatenate([patches for _, patches in batches], axis=0),
+        )
+
     def fit_vlad(
         self,
         images: list[np.ndarray],
@@ -403,15 +416,16 @@ class DinoV2Extractor:
         whiten: bool = False,
         batch_size: int = 16,
         seed: int = 0,
+        patches: np.ndarray | None = None,
     ) -> VladPCA:
-        """Fit VLAD+PCA on development images, attach it to this extractor, and return it."""
-        patch_batches = [
-            self.forward_tokens(images[i : i + batch_size])[1]
-            for i in range(0, len(images), batch_size)
-        ]
-        all_patches = np.concatenate(patch_batches, axis=0)
+        """Fit VLAD+PCA on development images, attach it to this extractor, and return it.
+
+        ``patches`` are the images' patch tokens, if they were already computed.
+        """
+        if patches is None:
+            patches = self.forward_all_tokens(images, batch_size=batch_size)[1]
         self.vlad = VladPCA.fit(
-            all_patches,
+            patches,
             num_clusters=num_clusters,
             out_dim=out_dim,
             whiten=whiten,
@@ -421,7 +435,10 @@ class DinoV2Extractor:
 
     def __call__(self, images: list[np.ndarray]) -> dict[str, np.ndarray]:
         """images: HxWx3 uint8 arrays. Returns L2-normalized 'cls', 'gem', and optional 'vlad'."""
-        cls, patches = self.forward_tokens(images)
+        return self.describe_tokens(*self.forward_tokens(images))
+
+    def describe_tokens(self, cls: np.ndarray, patches: np.ndarray) -> dict[str, np.ndarray]:
+        """Turn the output of ``forward_tokens`` into the descriptors of ``__call__``."""
         out: dict[str, np.ndarray] = {
             "cls": l2_normalize(cls),
             "gem": l2_normalize(gem_pool(patches)),

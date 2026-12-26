@@ -842,6 +842,7 @@
       <span id="source-error" class="source-hint hidden"></span>
     </div>
     <div id="stub-warning" class="status-banner rejected hidden" role="status">Stub model active: the results only test the interface and say nothing about accuracy. Untick "Stub extractor" and press Load Scene to use DINOv2.</div>
+    <div id="lost-files-warning" class="status-banner rejected hidden" role="status"></div>
   </header>
 
   <nav class="tab-bar" role="tablist" aria-label="GCS Workbench Views">
@@ -2316,8 +2317,28 @@
       }
     }
 
+    function showLostFiles(backend) {
+      const count = ((backend && backend.lost_files) || []).length;
+      const files = count === 1 ? "1 saved file is" : `${count} saved files are`;
+      $("lost-files-warning").textContent = count
+        ? `${files} missing from the shared folder. Loading works from a copy until the backend stops, but nothing new may be kept. Check that your account is an Editor of the shared Drive folder.`
+        : "";
+      $("lost-files-warning").classList.toggle("hidden", count === 0);
+    }
+
+    // Drive can drop a new file some seconds after it was saved.
+    async function checkLostFiles() {
+      try {
+        const resp = await fetch("/api/backend");
+        if (resp.ok) showLostFiles(await resp.json());
+      } catch (_err) {
+        // Only a check: the next request reports a lost connection.
+      }
+    }
+
     function applyBackendBadge(backend) {
       state.backend = backend;
+      showLostFiles(backend);
       markMissingMatchers(backend);
       const el = $("badge-backend");
       el.classList.remove("backend-colab", "backend-cuda", "backend-cpu");
@@ -2774,6 +2795,7 @@
           if (!stateResp.ok) throw new Error(data.error || `HTTP ${stateResp.status}`);
         }
         if (data.backend) applyBackendBadge(data.backend);
+        setTimeout(checkLostFiles, 45000);
         if (data.map) applyMapHeader(data.map, data.artifacts || state.artifacts);
         await runLocalization(null, null);
       } catch (err) {
