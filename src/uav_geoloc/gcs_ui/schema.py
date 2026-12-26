@@ -55,6 +55,23 @@ def encode_png_data_url(image: np.ndarray, *, max_side: int | None = None) -> st
     return f"data:image/png;base64,{b64}"
 
 
+def shrink_map(image: np.ndarray, *, max_width: int = 1000, max_height: int = 4000) -> np.ndarray:
+    """Return a small copy of a map. The page always shows it at the full width of the panel.
+
+    Up to 3x3 evenly spread pixels are averaged per output pixel, so huge maps stay fast.
+    """
+    height, width = image.shape[:2]
+    scale = min(1.0, max_width / width, max_height / height)
+    if scale == 1.0:
+        return image
+    new_h, new_w = max(1, round(height * scale)), max(1, round(width * scale))
+    n = min(3, max(1, int(1 / scale)))
+    rows = ((np.arange(new_h * n) + 0.5) * height / (new_h * n)).astype(int)
+    cols = ((np.arange(new_w * n) + 0.5) * width / (new_w * n)).astype(int)
+    samples = image[np.ix_(rows, cols)].reshape(new_h, n, new_w, n, 3)
+    return (samples.sum(axis=(1, 3), dtype=np.uint16) // (n * n)).astype(np.uint8)
+
+
 @dataclass(frozen=True)
 class TileCandidatePayload:
     """Single retrieved/re-ranked candidate tile shown in the GCS side panel."""
@@ -140,6 +157,7 @@ class LocalizationPayload:
     altitude_m: float | None = None
     confidence: float | None = None
     error_radius_m: float | None = None
+    error_radius_calibrated: bool = False  # only a calibrated radius has 90% coverage
     horizontal_error_m: float | None = None
     elapsed_ms: float = 0.0
     descriptor: str = "gem"
@@ -150,6 +168,9 @@ class LocalizationPayload:
     stage4: dict[str, Any] | None = None
     stage5: dict[str, Any] | None = None
     frame_id: str | None = None  # set only for real UAV frames
+    requested_xy: tuple[float, float] | None = None  # the clicked point; None for random frames
+    moved_m: float | None = None  # distance from the clicked point to the frame that was used
+    map_coverage: float | None = None  # share of a rendered frame that lies on the map
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -168,6 +189,7 @@ class LocalizationPayload:
             "altitude_m": self.altitude_m,
             "confidence": self.confidence,
             "error_radius_m": self.error_radius_m,
+            "error_radius_calibrated": self.error_radius_calibrated,
             "horizontal_error_m": self.horizontal_error_m,
             "elapsed_ms": self.elapsed_ms,
             "descriptor": self.descriptor,
@@ -181,6 +203,9 @@ class LocalizationPayload:
             "stage3": self.stage3,
             "stage4": self.stage4,
             "stage5": self.stage5,
+            "requested_xy": list(self.requested_xy) if self.requested_xy is not None else None,
+            "moved_m": self.moved_m,
+            "map_coverage": self.map_coverage,
         }
         if self.frame_id is not None:
             payload["frame_id"] = self.frame_id
@@ -228,6 +253,7 @@ class LocalizationPayload:
             altitude_m=_opt_float("altitude_m"),
             confidence=_opt_float("confidence"),
             error_radius_m=_opt_float("error_radius_m"),
+            error_radius_calibrated=bool(data.get("error_radius_calibrated", False)),
             horizontal_error_m=_opt_float("horizontal_error_m"),
             elapsed_ms=float(data.get("elapsed_ms", 0.0)),
             descriptor=str(data.get("descriptor", "gem")),
@@ -238,6 +264,9 @@ class LocalizationPayload:
             stage4=dict(raw_stage4) if isinstance(raw_stage4, dict) else None,
             stage5=dict(raw_stage5) if isinstance(raw_stage5, dict) else None,
             frame_id=str(data["frame_id"]) if data.get("frame_id") is not None else None,
+            requested_xy=_xy("requested_xy"),
+            moved_m=_opt_float("moved_m"),
+            map_coverage=_opt_float("map_coverage"),
         )
 
 

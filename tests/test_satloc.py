@@ -228,3 +228,31 @@ def test_adapter_builds_scene_and_guards_test(data_dir: Path) -> None:
     query = scene.queries[0]
     assert min(t.x for t in scene.tiles) < query.x < max(t.x for t in scene.tiles)
     assert min(t.y for t in scene.tiles) < query.y < max(t.y for t in scene.tiles)
+
+
+def test_photos_are_reduced_to_frame_size(data_dir: Path) -> None:
+    """Regression: ``frame_size`` was ignored, so every photo stayed at full size."""
+    wide = np.zeros((3, 40, 60), dtype=np.uint8)
+    path = data_dir / FLIGHT / ORDERED[0]
+    with rasterio.open(path, "w", driver="PNG", width=60, height=40, count=3, dtype="uint8") as dst:
+        dst.write(wide)
+    full, reduced = (
+        load_dataset(
+            DatasetConfig(name="satloc", split="test", frame_size=size, num_frames=0),
+            data_dir,
+            seed=0,
+            allow_test=True,
+        )
+        for size in (60, 30)
+    )
+    # 60 x 40 becomes 30 x 20; the 8 x 8 photos are not enlarged.
+    assert [q.image.shape for q in full.queries] == [(40, 60, 3), (8, 8, 3), (8, 8, 3)]
+    assert [q.image.shape for q in reduced.queries] == [(20, 30, 3), (8, 8, 3), (8, 8, 3)]
+    for a, b in zip(full.queries, reduced.queries, strict=True):
+        assert (a.x, a.y, a.heading_deg, a.altitude_m, a.footprint_m) == (
+            b.x,
+            b.y,
+            b.heading_deg,
+            b.altitude_m,
+            b.footprint_m,
+        )

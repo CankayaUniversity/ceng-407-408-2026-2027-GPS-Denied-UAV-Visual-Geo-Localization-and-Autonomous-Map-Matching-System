@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import time
 import urllib.error
@@ -162,6 +163,26 @@ def test_unsafe_requests_are_refused(
     good = {"url": remote, "token": TOKEN}
     assert _call(local, "/api/connection", good, content_type="text/plain")[0] == 415
     assert _call(local, "/api/connection")[1]["connected"] is False
+
+
+@pytest.mark.parametrize(("token", "status"), [("", b"401"), (TOKEN, b"415")])
+def test_refused_requests_are_read_before_the_answer(
+    tmp_path: Path, serve: Serve, token: str, status: bytes
+) -> None:
+    """Regression: closing the connection with an unread body could drop the answer."""
+    url, _ = serve(_backend(tmp_path, seed=1), TOKEN)
+    body = b"x" * 5000
+    head = (
+        "POST /api/connection HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\n"
+        f"Authorization: Bearer {token}\r\nContent-Length: {len(body)}\r\n\r\n"
+    )
+    with socket.create_connection(("127.0.0.1", int(url.rsplit(":", 1)[1])), timeout=0.5) as conn:
+        conn.sendall(head.encode())
+        with pytest.raises(TimeoutError):
+            conn.recv(1)
+        conn.sendall(body)
+        conn.settimeout(10)
+        assert conn.recv(4096).split()[1] == status
 
 
 def test_server_with_a_token_refuses_to_be_switched(tmp_path: Path, serve: Serve) -> None:

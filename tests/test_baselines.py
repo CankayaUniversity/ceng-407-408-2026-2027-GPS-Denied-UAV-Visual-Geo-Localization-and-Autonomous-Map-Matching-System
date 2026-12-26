@@ -116,10 +116,11 @@ def test_query_validation(reference: BaselineMap, changes: dict[str, object], me
         _query(reference, **changes)
 
 
-def test_candidate_tiles_respect_radius(reference: BaselineMap) -> None:
-    centre = reference.tiles[4]
-    query = _query(reference, prior_xy=(centre.x, centre.y), search_radius_m=1.0)
-    assert query.candidate_tiles() == (centre,)
+def test_candidate_tiles_touch_the_search_circle(reference: BaselineMap) -> None:
+    first = reference.tiles[0]
+    corner = (first.x - first.side_m / 2, first.y + first.side_m / 2)
+    query = _query(reference, prior_xy=corner, search_radius_m=1.0)
+    assert query.candidate_tiles() == (first,)  # its centre is far outside the circle
     assert _query(reference).candidate_tiles() == reference.tiles
 
 

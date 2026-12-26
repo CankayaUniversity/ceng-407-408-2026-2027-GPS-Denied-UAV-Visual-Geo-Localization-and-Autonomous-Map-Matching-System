@@ -1,4 +1,4 @@
-"""Show which UAV-VisLoc frames and maps are missing, without opening any image."""
+"""Show which UAV-VisLoc regions lack files or usable metadata, without opening any image."""
 
 from __future__ import annotations
 
@@ -35,14 +35,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(f"{'region':<8}{'split':<7}{'frames':>13}{'missing':>9}  map")
     complete = 0
+    problems: list[str] = []
     for region in regions:
         check = check_region(data_dir, region)
         complete += check.complete
+        if check.metadata_error is not None:
+            problems.append(
+                f"region {region.region_id}: metadata not usable: {check.metadata_error}"
+            )
         listed = "no CSV" if check.frames_listed is None else str(check.frames_listed)
         print(
             f"{check.region_id:<8}{check.split:<7}{f'{check.frames_found}/{listed}':>13}"
             f"{len(check.missing):>9}  {'yes' if check.map_present else 'MISSING'}"
         )
+    for problem in problems:
+        print(problem)
     print(f"{complete} of {len(regions)} region(s) complete in {data_dir}")
     return 0 if complete == len(regions) else 1
 

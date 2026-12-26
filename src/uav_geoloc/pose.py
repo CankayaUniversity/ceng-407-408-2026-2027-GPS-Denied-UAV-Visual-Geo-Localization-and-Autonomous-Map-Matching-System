@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import time
 from collections.abc import Sequence
@@ -353,7 +354,9 @@ class RoMaMatcher:
 
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         loader = roma_outdoor if variant == "outdoor" else roma_indoor
-        self.model = loader(device=self.device)
+        # On Linux romatch expects this compiled extra by default, and fails without it.
+        has_local_corr = importlib.util.find_spec("local_corr") is not None
+        self.model = loader(device=self.device, use_custom_corr=has_local_corr)
 
     def match(self, query_rgb: np.ndarray, tile_rgb: np.ndarray) -> DenseMatchResult:
         """Compute sampled dense pixel correspondences between two ``HxWx3 uint8`` images."""

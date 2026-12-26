@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Protocol, runtime_checkable
 
+from uav_geoloc.baselines.ours import MATCHER_PACKAGES, missing_matcher_packages
 from uav_geoloc.gcs_ui.engine import (
     VALID_STAGE3_MATCHERS,
     VALID_STAGE4_POSES,
@@ -193,6 +194,11 @@ class LocalBackend:
                 "rf_sim": True,
                 "stage3_matchers": list(VALID_STAGE3_MATCHERS),
                 "stage4_pose": list(VALID_STAGE4_POSES),
+                "missing_packages": {
+                    name: package
+                    for name, package in MATCHER_PACKAGES.items()
+                    if missing_matcher_packages(name)
+                },
                 "perturbation_strip": True,
                 "scene_load": True,
                 "allow_test": self.allow_test,

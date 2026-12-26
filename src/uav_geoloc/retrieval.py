@@ -12,7 +12,7 @@ import numpy as np
 
 from uav_geoloc.features import l2_normalize
 from uav_geoloc.synthetic import sample
-from uav_geoloc.tiling import Tile, ground_footprint_m
+from uav_geoloc.tiling import Tile, ground_footprint_m, tiles_touching_circle
 
 DEFAULT_DESCRIPTOR_ORDER = ("cls", "gem", "vlad")
 
@@ -143,7 +143,9 @@ def _prepare_vectors(
     return np.ascontiguousarray(arr, dtype=np.float32)
 
 
-def _tiles_from_arrays(xy: np.ndarray, pixel_window: np.ndarray) -> tuple[Tile, ...]:
+def _tiles_from_arrays(archive: Mapping[str, np.ndarray]) -> tuple[Tile, ...]:
+    """Rebuild tiles. Files written before ``tile_side_m`` was stored give a side of 0."""
+    xy, pixel_window = archive["xy"], archive["pixel_window"]
     xy_arr = np.asarray(xy, dtype=np.float64)
     win_arr = np.asarray(pixel_window, dtype=np.int64)
     if xy_arr.ndim != 2 or xy_arr.shape[1] != 2:
@@ -152,16 +154,19 @@ def _tiles_from_arrays(xy: np.ndarray, pixel_window: np.ndarray) -> tuple[Tile, 
         raise ValueError(
             f"pixel_window must have shape ({xy_arr.shape[0]}, 3), got {win_arr.shape}"
         )
+    sides = archive["tile_side_m"] if "tile_side_m" in archive else np.zeros(len(xy_arr))
     return tuple(
-        Tile(col=int(col), row=int(row), size=int(size), x=float(x), y=float(y))
-        for (col, row, size), (x, y) in zip(win_arr, xy_arr, strict=True)
+        Tile(int(col), int(row), int(size), float(x), float(y), float(side))
+        for (col, row, size), (x, y), side in zip(win_arr, xy_arr, sides, strict=True)
     )
 
 
-def _tile_metadata_arrays(tiles: Sequence[Tile]) -> tuple[np.ndarray, np.ndarray]:
-    xy = np.array([(t.x, t.y) for t in tiles], dtype=np.float64)
-    pixel_window = np.array([(t.col, t.row, t.size) for t in tiles], dtype=np.int64)
-    return xy, pixel_window
+def _tile_metadata_arrays(tiles: Sequence[Tile]) -> dict[str, np.ndarray]:
+    return {
+        "xy": np.array([(t.x, t.y) for t in tiles], dtype=np.float64),
+        "pixel_window": np.array([(t.col, t.row, t.size) for t in tiles], dtype=np.int64),
+        "tile_side_m": np.array([t.side_m for t in tiles], dtype=np.float64),
+    }
 
 
 def _meta_sidecar_path(index_path: Path) -> Path:
@@ -189,6 +194,7 @@ class FaissTileIndex:
         self._index = index
         self.tiles: tuple[Tile, ...] = tile_tuple
         self.tile_xy = np.array([(t.x, t.y) for t in tile_tuple], dtype=np.float64)
+        self.tile_sides_m = np.array([t.side_m for t in tile_tuple], dtype=np.float64)
         self.descriptor_name = descriptor_name
         self.normalize = normalize
 
@@ -258,7 +264,10 @@ class FaissTileIndex:
 
         if prior_xy is not None and search_radius_m is not None:
             assert distances is not None
-            valid_ids = np.flatnonzero(distances <= search_radius_m).astype(np.int64)
+            touching = tiles_touching_circle(
+                self.tile_xy, self.tile_sides_m, prior_xy, search_radius_m
+            )
+            valid_ids = np.flatnonzero(touching).astype(np.int64)
             if len(valid_ids) == 0:
                 return []
             effective_k = min(k, len(valid_ids))
@@ -279,7 +288,9 @@ class FaissTileIndex:
         prior_xy: tuple[float, float] | None = None,
         search_radius_m: float | None = None,
     ) -> list[RetrievalMatch]:
-        """Search top-``k`` tiles, optionally bounded within ``search_radius_m`` of ``prior_xy``.
+        """Search top-``k`` tiles, optionally only those that touch the search circle.
+
+        The circle has radius ``search_radius_m`` around ``prior_xy``.
 
         When ``prior_xy`` is ``None`` (or ``search_radius_m`` is ``None``), falls back to full-map
         search.
@@ -370,13 +381,11 @@ class FaissTileIndex:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(faiss.serialize_index(self._index).tobytes())
         if write_metadata:
-            xy, pixel_window = _tile_metadata_arrays(self.tiles)
             np.savez_compressed(
                 _meta_sidecar_path(out_path),
                 descriptor_name=np.array(self.descriptor_name),
                 normalize=np.array(self.normalize),
-                xy=xy,
-                pixel_window=pixel_window,
+                **_tile_metadata_arrays(self.tiles),  # type: ignore[arg-type]
             )
         return out_path
 
@@ -406,7 +415,7 @@ class FaissTileIndex:
                     "Pass tiles, descriptor_name, and normalize explicitly."
                 )
             with np.load(meta_path, allow_pickle=False) as meta:
-                loaded_tiles = _tiles_from_arrays(meta["xy"], meta["pixel_window"])
+                loaded_tiles = _tiles_from_arrays(meta)
                 loaded_name = str(meta["descriptor_name"].item())
                 loaded_norm = bool(meta["normalize"].item())
             tiles = loaded_tiles if tiles is None else tiles
@@ -466,7 +475,7 @@ class TileRetriever:
         if not path.is_file():
             raise FileNotFoundError(f"Tile feature archive not found: {path}")
         with np.load(path, allow_pickle=False) as archive:
-            tiles = _tiles_from_arrays(archive["xy"], archive["pixel_window"])
+            tiles = _tiles_from_arrays(archive)
             if descriptors is None:
                 keys = [k for k in DEFAULT_DESCRIPTOR_ORDER if k in archive.files]
             else:
@@ -522,13 +531,11 @@ class TileRetriever:
         normalize_flags = [self.indexes[name].normalize for name in names]
         for name in names:
             self.indexes[name].save(out_dir / f"{name}.faiss", write_metadata=False)
-        xy, pixel_window = _tile_metadata_arrays(self.tiles)
         np.savez_compressed(
             out_dir / "metadata.npz",
             descriptors=np.array(names),
             normalize=np.array(normalize_flags, dtype=bool),
-            xy=xy,
-            pixel_window=pixel_window,
+            **_tile_metadata_arrays(self.tiles),  # type: ignore[arg-type]
         )
         return out_dir
 
@@ -545,7 +552,7 @@ class TileRetriever:
         if not meta_path.is_file():
             raise FileNotFoundError(f"Retriever metadata not found: {meta_path}")
         with np.load(meta_path, allow_pickle=False) as meta:
-            tiles = _tiles_from_arrays(meta["xy"], meta["pixel_window"])
+            tiles = _tiles_from_arrays(meta)
             stored_names = [str(name) for name in meta["descriptors"].tolist()]
             norm_arr = np.asarray(meta["normalize"], dtype=bool)
             norm_map = {name: bool(flag) for name, flag in zip(stored_names, norm_arr, strict=True)}

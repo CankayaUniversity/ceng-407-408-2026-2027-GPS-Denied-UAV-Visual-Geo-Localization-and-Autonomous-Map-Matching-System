@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 import time
+import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +21,7 @@ from uav_geoloc.confidence import (
     compute_confidence_score,
 )
 from uav_geoloc.data import FlightFrame
-from uav_geoloc.datasets.swissimage import render_georeferenced_frame
+from uav_geoloc.datasets.swissimage import frame_map_coverage, render_georeferenced_frame
 from uav_geoloc.feature_cache import FeatureCacheKey, get_or_compute_tile_features
 from uav_geoloc.features import DinoV2Extractor, VladPCA, l2_normalize
 from uav_geoloc.gcs_ui.schema import (
@@ -29,7 +31,9 @@ from uav_geoloc.gcs_ui.schema import (
     PerturbationStepPayload,
     TileCandidatePayload,
     encode_png_data_url,
+    shrink_map,
 )
+from uav_geoloc.gcs_ui.steps import report_step
 from uav_geoloc.maps import load_utm_map
 from uav_geoloc.matching import (
     LocalMatcher,
@@ -67,6 +71,35 @@ _VLAD_CLUSTERS = 32
 _VLAD_DIM = 256
 VALID_STAGE3_MATCHERS: tuple[str, ...] = ("none", "stub", "superpoint_lightglue", "loftr")
 VALID_STAGE4_POSES: tuple[str, ...] = ("none", "stub", "roma")
+
+
+# Loading a matcher takes much longer than using it, so each one is kept for later queries.
+_MATCHERS: dict[Callable[[], Any], Any] = {}
+_MATCHERS_LOCK = threading.Lock()
+
+
+def _shared_matcher(load: Callable[[], Any]) -> Any:
+    with _MATCHERS_LOCK:
+        if load not in _MATCHERS:
+            _MATCHERS[load] = load()
+        return _MATCHERS[load]
+
+
+def load_all_matchers() -> dict[str, str | None]:
+    """Load every matcher now, so no later query has to. Returns the error of each, or ``None``."""
+    classes: dict[str, Callable[[], Any]] = {
+        "superpoint_lightglue": SuperPointLightGlueMatcher,
+        "loftr": LoFTRMatcher,
+        "roma": RoMaMatcher,
+    }
+    errors: dict[str, str | None] = {}
+    for name, load in classes.items():
+        try:
+            _shared_matcher(load)
+            errors[name] = None
+        except Exception as exc:  # a missing package or full memory must not stop the others
+            errors[name] = f"{type(exc).__name__}: {exc}"
+    return errors
 
 
 def _extract_grid_patches(image: np.ndarray, grid: int = 4) -> np.ndarray:
@@ -333,6 +366,16 @@ class QuerySample:
     frame_id: str | None = None
 
 
+def _saved_vocabulary(path: Path | None) -> VladPCA | None:
+    """Load a VLAD vocabulary saved by an earlier load, or ``None`` if it is missing or damaged."""
+    if path is None or not path.is_file():
+        return None
+    try:
+        return VladPCA.load(path)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        return None
+
+
 def _prepare_descriptors_and_extractor(
     crops: list[np.ndarray],
     *,
@@ -355,27 +398,11 @@ def _prepare_descriptors_and_extractor(
 
     if extractor is None:
         vlad_obj: VladPCA | Path | None = vlad_model_path
+        report_step("Loading DINOv2")
         dino = DinoV2Extractor(model_name=model_name, vlad=vlad_obj)
-        if wants_vlad and dino.vlad is None:
-            if split != "dev":
-                raise ValueError(
-                    "VLAD+PCA must be fitted on 'dev' split only to prevent leakage; "
-                    f"got split={split!r}"
-                )
-            dino.fit_vlad(
-                crops,
-                num_clusters=_VLAD_CLUSTERS,
-                out_dim=_VLAD_DIM,
-                batch_size=batch_size,
-                seed=seed,
-            )
-
-        def compute() -> dict[str, np.ndarray]:
-            return _describe_batched(dino, crops, batch_size=batch_size)
-
-        if feature_cache is None:
-            raw_desc = compute()
-        else:
+        key: FeatureCacheKey | None = None
+        vocabulary: Path | None = None
+        if feature_cache is not None:
             key = FeatureCacheKey(
                 dataset=feature_cache.dataset,
                 split=feature_cache.split,
@@ -393,6 +420,34 @@ def _prepare_descriptors_and_extractor(
                 seed=seed if wants_vlad and vlad_model_path is None else None,
                 vlad_model_path=str(vlad_model_path) if wants_vlad and vlad_model_path else None,
             )
+            features_file = feature_cache.cache_dir / key.filename()
+            vocabulary = features_file.with_name(f"{features_file.stem}_vlad.npz")
+        if wants_vlad and dino.vlad is None:
+            if split != "dev":
+                raise ValueError(
+                    "VLAD+PCA must be fitted on 'dev' split only to prevent leakage; "
+                    f"got split={split!r}"
+                )
+            dino.vlad = _saved_vocabulary(vocabulary)
+            if dino.vlad is None:
+                report_step("Fitting VLAD")
+                fitted = dino.fit_vlad(
+                    crops,
+                    num_clusters=_VLAD_CLUSTERS,
+                    out_dim=_VLAD_DIM,
+                    batch_size=batch_size,
+                    seed=seed,
+                )
+                if vocabulary is not None:
+                    fitted.save(vocabulary)
+
+        def compute() -> dict[str, np.ndarray]:
+            report_step("Computing tile features")
+            return _describe_batched(dino, crops, batch_size=batch_size)
+
+        if feature_cache is None or key is None:
+            raw_desc = compute()
+        else:
             raw_desc, _hit, _path = get_or_compute_tile_features(
                 feature_cache.cache_dir, key, compute, metadata={"source": "gcs_ui"}
             )
@@ -436,7 +491,7 @@ class GCSSceneEngine:
         model_name: str,
         extractor: ExtractorFn,
         artifacts_dir: Path | None = None,
-        map_preview_max_side: int = 1000,
+        map_preview_max_width: int = 1000,
         split: str = "dev",
         source_id: str = "synthetic",
         retriever: TileRetriever | None = None,
@@ -469,6 +524,8 @@ class GCSSceneEngine:
         self.frames = tuple(frames)
         # Imagery that query frames are rendered from: the map itself, or another survey of it.
         self.query_image = self.map_image if query_image is None else query_image
+        # Colour of the ground outside the map in frames near its edge.
+        self.outside_rgb = self.query_image.mean(axis=(0, 1))
         if self.query_image.shape != self.map_image.shape:
             raise ValueError("Query imagery and map must share one pixel grid")
         wrong = {f.epsg for f in self.frames} - {epsg}
@@ -493,7 +550,9 @@ class GCSSceneEngine:
             num_tiles=len(tiles),
             descriptors=tuple(self.tile_descriptors.keys()),
             model_name=model_name,
-            image_data_url=encode_png_data_url(self.map_image, max_side=map_preview_max_side),
+            image_data_url=encode_png_data_url(
+                shrink_map(self.map_image, max_width=map_preview_max_width)
+            ),
         )
 
     @classmethod
@@ -522,7 +581,7 @@ class GCSSceneEngine:
             xy = np.asarray(npz["xy"], dtype=np.float64)
             windows = np.asarray(npz["pixel_window"], dtype=int)
             tiles = [
-                Tile(col=int(col), row=int(row), size=int(size), x=float(x), y=float(y))
+                Tile(int(col), int(row), int(size), float(x), float(y), size * abs(transform[0]))
                 for (col, row, size), (x, y) in zip(windows, xy, strict=True)
             ]
             descriptors: dict[str, np.ndarray] = {}
@@ -577,6 +636,7 @@ class GCSSceneEngine:
         frames: Sequence[FlightFrame] = (),
         query_map_path: Path | None = None,
         more_map_parts: Sequence[Path] = (),
+        map_cache_dir: Path | None = None,
     ) -> GCSSceneEngine:
         """Load a UTM GeoTIFF, tile it, and index DINOv2 features, cached or computed now.
 
@@ -584,7 +644,10 @@ class GCSSceneEngine:
         With ``query_map_path``, crops are rendered from that imagery (another survey year).
         ``more_map_parts`` are the other files of a map that comes in parts.
         """
-        image, raw_transform, epsg = load_utm_map([map_path, *more_map_parts])
+        report_step("Reading the map")
+        image, raw_transform, epsg = load_utm_map(
+            [map_path, *more_map_parts], cache_dir=map_cache_dir
+        )
         transform = (
             float(raw_transform[0]),
             float(raw_transform[1]),
@@ -595,7 +658,9 @@ class GCSSceneEngine:
         )
         query_image: np.ndarray | None = None
         if query_map_path is not None:
-            query_image, query_transform, query_epsg = load_utm_map(str(query_map_path))
+            query_image, query_transform, query_epsg = load_utm_map(
+                query_map_path, cache_dir=map_cache_dir
+            )
             if (query_transform, query_epsg) != (raw_transform, epsg):
                 raise ValueError("Query imagery and map must share one pixel grid")
         metres_per_pixel = abs(transform[0])
@@ -616,6 +681,7 @@ class GCSSceneEngine:
             vlad_model_path=vlad_model_path,
             feature_cache=feature_cache,
         )
+        report_step("Preparing the view")
         return cls(
             name=map_path.stem,
             map_image=image,
@@ -697,6 +763,26 @@ class GCSSceneEngine:
         min_row = min(margin_px, h * 0.25)
         max_row = max(h - margin_px, h * 0.75)
         return min_col, max_col, min_row, max_row
+
+    def _clamp_to_map(self, map_col: float, map_row: float) -> tuple[float, float]:
+        """Keep a point on the map. Near the edge, part of the frame may lie outside it."""
+        height, width = self.map_image.shape[:2]
+        return float(np.clip(map_col, 0.0, width)), float(np.clip(map_row, 0.0, height))
+
+    def _map_coverage(self, east: float, north: float, heading_deg: float) -> float:
+        return frame_map_coverage(
+            self.query_image.shape, self.transform, east, north, heading_deg, self.footprint_m
+        )
+
+    def _click_offset(
+        self, map_col: float | None, map_row: float | None, east: float, north: float
+    ) -> tuple[tuple[float, float] | None, float | None]:
+        """Return the clicked map position and its distance to the frame used instead."""
+        if map_col is None or map_row is None:
+            return None, None
+        a, _b, c, _d, e, f = self.transform
+        x, y = a * map_col + c, e * map_row + f
+        return (x, y), math.hypot(east - x, north - y)
 
     def load_frame(self, frame: FlightFrame) -> QuerySample:
         """Load a real UAV photo with its recorded pose."""
@@ -805,13 +891,12 @@ class GCSSceneEngine:
             east, north, true_heading = frame.x, frame.y, frame.heading_deg
             true_altitude_m, frame_footprint_m = frame.altitude_m, frame.footprint_m
         else:
-            min_col, max_col, min_row, max_row = self._safe_bounds_px()
             if map_col is None or map_row is None:
+                min_col, max_col, min_row, max_row = self._safe_bounds_px()
                 col = float(rng.uniform(min_col, max_col))
                 row = float(rng.uniform(min_row, max_row))
             else:
-                col = float(np.clip(map_col, min_col, max_col))
-                row = float(np.clip(map_row, min_row, max_row))
+                col, row = self._clamp_to_map(map_col, map_row)
             true_heading = (
                 float(rng.uniform(0.0, 360.0))
                 if heading_deg is None
@@ -822,6 +907,8 @@ class GCSSceneEngine:
             north = e * row + f
             true_altitude_m, frame_footprint_m = self.altitude_m, self.footprint_m
         frame_id = frame.frame_id if frame is not None else None
+        requested_xy, moved_m = self._click_offset(map_col, map_row, east, north)
+        map_coverage = None if frame is not None else self._map_coverage(east, north, true_heading)
 
         t0 = time.perf_counter()
 
@@ -840,7 +927,7 @@ class GCSSceneEngine:
                 effective_search_radius_m=effective_search_radius_m,
                 heading_deg=None,
                 ground_truth_heading_deg=true_heading,
-                altitude_m=true_altitude_m,
+                altitude_m=None,
                 confidence=0.0,
                 error_radius_m=None,
                 horizontal_error_m=None,
@@ -849,6 +936,9 @@ class GCSSceneEngine:
                 status="no reliable position found",
                 packet_dropped=True,
                 frame_id=frame_id,
+                requested_xy=requested_xy,
+                moved_m=moved_m,
+                map_coverage=map_coverage,
                 perturbation_strip=None,
                 stage3=None,
                 stage4=None,
@@ -872,6 +962,7 @@ class GCSSceneEngine:
                 true_heading,
                 self.footprint_m,
                 size=224,
+                fill=self.outside_rgb,
             )
         )
 
@@ -915,6 +1006,7 @@ class GCSSceneEngine:
         # North-alignment and optional barometric altitude rescaling.
         sign = float(rng.choice([-1.0, 1.0])) if heading_error_deg != 0 else 1.0
         telemetry_heading = (true_heading + sign * abs(heading_error_deg)) % 360.0
+        telemetry_alt = true_altitude_m
         if altitude_error_m != 0.0:
             telemetry_alt = max(1.0, true_altitude_m + altitude_error_m)
             aligned_u8 = preprocess_query(
@@ -986,10 +1078,10 @@ class GCSSceneEngine:
                 else (
                     _OfflineStubLocalMatcher()
                     if stage3_matcher == "stub"
-                    else (
-                        SuperPointLightGlueMatcher()
+                    else _shared_matcher(
+                        SuperPointLightGlueMatcher
                         if stage3_matcher == "superpoint_lightglue"
-                        else LoFTRMatcher()
+                        else LoFTRMatcher
                     )
                 )
             )
@@ -1032,7 +1124,11 @@ class GCSSceneEngine:
             active_dense = (
                 dense_matcher
                 if dense_matcher is not None
-                else (_OfflineStubDenseMatcher() if stage4_pose == "stub" else RoMaMatcher())
+                else (
+                    _OfflineStubDenseMatcher()
+                    if stage4_pose == "stub"
+                    else _shared_matcher(RoMaMatcher)
+                )
             )
             pose_estimate = estimate_pose_from_candidates(
                 aligned_u8,
@@ -1121,7 +1217,7 @@ class GCSSceneEngine:
                 effective_search_radius_m=effective_search_radius_m,
                 heading_deg=None,
                 ground_truth_heading_deg=true_heading,
-                altitude_m=true_altitude_m,
+                altitude_m=telemetry_alt,
                 confidence=0.0,
                 error_radius_m=None,
                 horizontal_error_m=None,
@@ -1130,6 +1226,9 @@ class GCSSceneEngine:
                 status=status,
                 packet_dropped=False,
                 frame_id=frame_id,
+                requested_xy=requested_xy,
+                moved_m=moved_m,
+                map_coverage=map_coverage,
                 perturbation_strip=strip,
                 stage3=stage3_summary,
                 stage4=stage4_summary,
@@ -1171,7 +1270,7 @@ class GCSSceneEngine:
             horizontal_error_m: float | None = None
             error_radius_m: float | None = None
             est_heading: float | None = None
-            est_altitude_m: float | None = true_altitude_m
+            est_altitude_m: float | None = telemetry_alt
         else:
             status = "ok"
             if pose_estimate is not None:
@@ -1181,9 +1280,9 @@ class GCSSceneEngine:
             else:
                 predicted_xy = (top1.x, top1.y)
                 est_heading = telemetry_heading
-                est_altitude_m = true_altitude_m
+                est_altitude_m = telemetry_alt
             horizontal_error_m = float(math.hypot(predicted_xy[0] - east, predicted_xy[1] - north))
-            # Stage 5 preview radius (will be replaced by validation-calibrated 90% curve).
+            # Placeholder without a coverage guarantee: ``error_radius_calibrated`` stays False.
             error_radius_m = float(self.footprint_m * (0.35 + 0.65 * (1.0 - confidence)))
 
         stage5_summary: dict[str, Any] = {
@@ -1216,6 +1315,9 @@ class GCSSceneEngine:
             status=status,
             packet_dropped=False,
             frame_id=frame_id,
+            requested_xy=requested_xy,
+            moved_m=moved_m,
+            map_coverage=map_coverage,
             perturbation_strip=strip,
             stage3=stage3_summary,
             stage4=stage4_summary,

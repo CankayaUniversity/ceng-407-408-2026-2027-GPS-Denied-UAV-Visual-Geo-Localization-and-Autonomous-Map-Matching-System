@@ -438,6 +438,9 @@ def split_manifest_from_dict(raw: Any, *, source: Path) -> SplitManifest:
     return SplitManifest(dataset_name=dataset_name, version=version, regions=tuple(regions))
 
 
+_ALTITUDE_COLUMNS = ("altitude_m", "height", "rel_alt", "altitude")
+
+
 def _first_present(row: dict[str, str], candidates: tuple[str, ...]) -> str | None:
     for key in candidates:
         value = row.get(key)
@@ -503,7 +506,7 @@ def parse_uav_visloc_csv(
             seq_raw = _first_present(row, ("sequence_index", "seq_idx", "index"))
             sequence_index = int(seq_raw) if seq_raw is not None else row_num
 
-            alt_raw = _first_present(row, ("altitude_m", "height", "rel_alt", "altitude"))
+            alt_raw = _first_present(row, _ALTITUDE_COLUMNS)
             if alt_raw is None:
                 raise ValueError(f"Row {row_num} in {csv_path} is missing altitude/height")
             altitude_m = float(alt_raw)
@@ -561,19 +564,45 @@ def parse_uav_visloc_csv(
     return frames
 
 
+def mean_flight_altitude_m(csv_path: Path, frame_dir: Path) -> float | None:
+    """Return the mean recorded altitude of a flight, or ``None`` if there is none.
+
+    Only frames with an image count, or all of them if no image is there.
+
+    Unlike ``parse_uav_visloc_csv`` this also works for flights without headings.
+    """
+    if not csv_path.is_file():
+        return None
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+        rows = [
+            {k.strip(): (v or "") for k, v in row.items() if k is not None}
+            for row in csv.DictReader(handle)
+        ]
+    present = set(os.listdir(frame_dir)) if frame_dir.is_dir() else set()
+    names = ("filename", "image", "image_name")
+    rows = [row for row in rows if _first_present(row, names) in present] or rows
+    found = [_first_present(row, _ALTITUDE_COLUMNS) for row in rows]
+    values = [float(value) for value in found if value is not None]
+    return sum(values) / len(values) if values else None
+
+
 class IncompleteRegionError(FileNotFoundError):
     """Raised when frame images of a region are missing and that was not allowed."""
 
 
 @dataclass(frozen=True)
 class RegionCheck:
-    """Which files of a region are present. ``frames_listed`` is ``None`` without a CSV."""
+    """Which files of a region are present, and whether its metadata can be loaded.
+
+    ``frames_listed`` is ``None`` without a CSV. ``metadata_error`` is the loader's first complaint.
+    """
 
     region_id: str
     split: str
     frames_listed: int | None
     missing: tuple[str, ...]
     map_present: bool
+    metadata_error: str | None = None
 
     @property
     def frames_found(self) -> int:
@@ -581,13 +610,19 @@ class RegionCheck:
 
     @property
     def complete(self) -> bool:
-        return bool(self.frames_listed) and not self.missing and self.map_present
+        return (
+            bool(self.frames_listed)
+            and not self.missing
+            and self.map_present
+            and self.metadata_error is None
+        )
 
 
 def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
     """Compare a region's CSV with its files. No image is opened, and folders are listed once."""
     csv_path = data_dir / region.metadata_csv
     names: list[str] | None = None
+    metadata_error: str | None = None
     if csv_path.is_file():
         with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
             rows = [
@@ -596,6 +631,10 @@ def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
             ]
         found = (_first_present(row, ("filename", "image", "image_name")) for row in rows)
         names = [name for name in found if name is not None]
+        try:
+            parse_uav_visloc_csv(csv_path, region, data_dir, verify_files=False)
+        except ValueError as exc:
+            metadata_error = str(exc)
     frame_dir = data_dir / region.flight_dir
     present = set(os.listdir(frame_dir)) if frame_dir.is_dir() else set()
     return RegionCheck(
@@ -604,6 +643,7 @@ def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
         frames_listed=len(names) if names is not None else None,
         missing=tuple(name for name in names or () if name not in present),
         map_present=all((data_dir / part).is_file() for part in region.satellite_maps),
+        metadata_error=metadata_error,
     )
 
 
@@ -759,6 +799,7 @@ __all__ = [
     "check_region",
     "latlon_to_utm",
     "load_split_manifest",
+    "mean_flight_altitude_m",
     "normalize_heading_deg",
     "parse_uav_visloc_csv",
     "read_rgb_image",

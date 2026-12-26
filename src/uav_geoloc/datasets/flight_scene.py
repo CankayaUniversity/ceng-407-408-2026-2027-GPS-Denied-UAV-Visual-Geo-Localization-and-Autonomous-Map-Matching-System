@@ -10,7 +10,10 @@ from uav_geoloc.tiling import make_tiles
 
 
 def scene_from_flight(flight: FlightSequence, cfg: DatasetConfig) -> DatasetScene:
-    """Load the flight's map and frames, with tiles sized to the mean query footprint."""
+    """Load the map and the frames, with tiles sized to the mean query footprint.
+
+    Photos are reduced so that their longer side is at most ``cfg.frame_size``.
+    """
     absent = [path for path in flight.satellite_map_paths if not path.is_file()]
     if absent:
         raise FileNotFoundError(
@@ -30,7 +33,7 @@ def scene_from_flight(flight: FlightSequence, cfg: DatasetConfig) -> DatasetScen
 
     queries = [
         QueryFrame(
-            image=frame.load_image(),
+            image=frame.load_image(max_side=cfg.frame_size),
             x=frame.x,
             y=frame.y,
             heading_deg=frame.heading_deg,
