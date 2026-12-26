@@ -202,6 +202,9 @@ def dispatch_request(
         return _json_response({"error": str(exc)}, status=status_code)
     except (ValueError, KeyError, TypeError) as exc:
         return _json_response({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+    except ImportError as exc:
+        # An optional matcher package is missing. The message says how to install it.
+        return _json_response({"error": str(exc)}, status=HTTPStatus.NOT_IMPLEMENTED)
 
 
 def _submit_scene_load(

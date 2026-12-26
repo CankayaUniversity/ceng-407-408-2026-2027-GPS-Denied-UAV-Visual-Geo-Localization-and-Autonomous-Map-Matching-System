@@ -2244,8 +2244,20 @@
       }
     }
 
+    // Marked matchers can still be chosen: the server then answers how to install the package.
+    function markMissingMatchers(backend) {
+      const missing = (backend && backend.capabilities && backend.capabilities.missing_packages) || {};
+      for (const id of ["ctrl-stage3", "ctrl-stage4"]) {
+        for (const opt of $(id).options) {
+          const name = missing[opt.value];
+          opt.textContent = name ? `${opt.value} (${name} not installed)` : opt.value;
+        }
+      }
+    }
+
     function applyBackendBadge(backend) {
       state.backend = backend;
+      markMissingMatchers(backend);
       const el = $("badge-backend");
       el.classList.remove("backend-colab", "backend-cuda", "backend-cpu");
       if (!backend) {
