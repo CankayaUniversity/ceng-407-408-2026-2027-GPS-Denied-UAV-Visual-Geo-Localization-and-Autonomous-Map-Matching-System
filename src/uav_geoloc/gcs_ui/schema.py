@@ -140,6 +140,7 @@ class LocalizationPayload:
     altitude_m: float | None = None
     confidence: float | None = None
     error_radius_m: float | None = None
+    error_radius_calibrated: bool = False  # only a calibrated radius has 90% coverage
     horizontal_error_m: float | None = None
     elapsed_ms: float = 0.0
     descriptor: str = "gem"
@@ -171,6 +172,7 @@ class LocalizationPayload:
             "altitude_m": self.altitude_m,
             "confidence": self.confidence,
             "error_radius_m": self.error_radius_m,
+            "error_radius_calibrated": self.error_radius_calibrated,
             "horizontal_error_m": self.horizontal_error_m,
             "elapsed_ms": self.elapsed_ms,
             "descriptor": self.descriptor,
@@ -234,6 +236,7 @@ class LocalizationPayload:
             altitude_m=_opt_float("altitude_m"),
             confidence=_opt_float("confidence"),
             error_radius_m=_opt_float("error_radius_m"),
+            error_radius_calibrated=bool(data.get("error_radius_calibrated", False)),
             horizontal_error_m=_opt_float("horizontal_error_m"),
             elapsed_ms=float(data.get("elapsed_ms", 0.0)),
             descriptor=str(data.get("descriptor", "gem")),
