@@ -88,7 +88,9 @@ def _map_meta(reference: BaselineMap) -> dict[str, Any]:
 
 
 def _tile_array(reference: BaselineMap) -> np.ndarray:
-    return np.array([(t.col, t.row, t.size, t.x, t.y) for t in reference.tiles], dtype=np.float64)
+    return np.array(
+        [(t.col, t.row, t.size, t.x, t.y, t.side_m) for t in reference.tiles], dtype=np.float64
+    )
 
 
 def pack_map(reference: BaselineMap) -> bytes:
@@ -100,7 +102,8 @@ def unpack_map(body: bytes) -> BaselineMap:
     """Deserialize a reference map."""
     meta, arrays = unpack_arrays(body)
     tiles = tuple(
-        Tile(int(c), int(r), int(s), float(x), float(y)) for c, r, s, x, y in arrays["tiles"]
+        Tile(int(c), int(r), int(s), *(float(v) for v in metres))
+        for c, r, s, *metres in arrays["tiles"]
     )
     return BaselineMap(arrays["image"], tuple(meta["transform"]), tiles, meta["epsg"])
 
