@@ -328,3 +328,66 @@ def test_features_from_run_experiment_are_reused(
     params = {"map_path": "swissimage/dev/ortho.tif", "altitude_m": 30, "fov_deg": FOV}
     gui.load_scene("swissimage", params=params, use_stub=False)
     assert fake_dino.images == 0
+
+
+# ---------- choosing a region ----------
+
+
+@pytest.fixture
+def region_list(tmp_path: Path) -> DataSourceRegistry:
+    """dev: 01 without heading, 02 complete, 03 without files, 04 not in time order. test: 09."""
+    manifest = tmp_path / "splits.yaml"
+    manifest.write_text(
+        "dataset: uav_visloc\nversion: '1'\nregions:"
+        + "".join(_region(f"0{i}", "dev", 112.0 + i / 2) for i in (1, 2, 3, 4))
+        + _region("09", "test", 115.5),
+        encoding="utf-8",
+    )
+    world = make_world(MAP_PX, seed=5)
+    rows = {
+        "01": f"f0.tif,1,{E0},{N0},30,\nf1.tif,2,{E0},{N0},30,",
+        "02": f"f0.tif,1,{E0},{N0},30,0\nf1.tif,2,{E0},{N0},30,0",
+        "04": f"f0.tif,2,{E0},{N0},30,0\nf1.tif,1,{E0},{N0},30,0",
+    }
+    for region, lines in rows.items():
+        folder = tmp_path / "uav_visloc" / region
+        _write_tiff(folder / f"satellite{region}.tif", world, georeferenced=True)
+        _write_tiff(folder / "drone" / "f0.tif", world[:96, :96])
+        header = "filename,timestamp_s,x,y,altitude_m,heading_deg\n"
+        (folder / f"{region}.csv").write_text(header + lines, encoding="utf-8")
+    return DataSourceRegistry(data_dir=tmp_path, manifest_path=manifest)
+
+
+def test_regions_are_listed_with_their_problems(region_list: DataSourceRegistry) -> None:
+    listed = {r["id"]: r for r in region_list.get_source_info("uav_visloc")["regions"]}
+    assert set(listed) == {"01", "02", "03", "04"}  # never a test region
+    assert {r["split"] for r in listed.values()} == {"dev"}
+    assert listed["02"] == {"id": "02", "split": "dev", "problem": None, "photo_problem": None}
+    assert listed["03"]["problem"] == "map missing"
+    # Map crops need no headings, so only the real photos are affected.
+    assert listed["01"]["problem"] is None
+    assert listed["01"]["photo_problem"] == "Row 0 in 01.csv is missing heading/Phi1"
+    assert listed["04"]["photo_problem"]
+
+    csv_path = region_list.context.data_dir / "uav_visloc" / "01" / "01.csv"
+    csv_path.write_text(f"filename,x,y,altitude_m,heading_deg\nf0.tif,{E0},{N0},30,5", "utf-8")
+    again = {r["id"]: r for r in region_list.get_source_info("uav_visloc")["regions"]}
+    assert again["01"]["photo_problem"] is None
+
+
+def test_auto_skips_regions_that_cannot_be_loaded(region_list: DataSourceRegistry) -> None:
+    """Regression: the first region with a map was taken, although it had no headings."""
+    assert region_list.load_scene("uav_visloc", params=REAL).name == "satellite02"
+    crops = region_list.load_scene("uav_visloc", params={"split": "dev"})
+    assert crops.name == "satellite01"
+
+
+@pytest.mark.parametrize("region_id", ["2", 2, "02", " 02 "])
+def test_region_id_needs_no_leading_zero(region_list: DataSourceRegistry, region_id: Any) -> None:
+    scene = region_list.load_scene("uav_visloc", params={**REAL, "region_id": region_id})
+    assert scene.name == "satellite02"
+
+
+def test_unknown_region_names_the_choices(region_list: DataSourceRegistry) -> None:
+    with pytest.raises(ValueError, match=r"'9' not found in split 'dev'.*01, 02, 03, 04"):
+        region_list.load_scene("uav_visloc", params={**REAL, "region_id": "9"})
