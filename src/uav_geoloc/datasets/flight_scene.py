@@ -57,5 +57,6 @@ def scene_from_flight(flight: FlightSequence, cfg: DatasetConfig) -> DatasetScen
             "region_id": flight.region_id,
             "terrain": flight.terrain,
             "frames_missing": flight.frames_missing,
+            "frames_on_ground": flight.frames_on_ground,
         },
     )

@@ -32,6 +32,7 @@ from uav_geoloc.data import (
     check_region,
     latlon_to_utm,
     load_split_manifest,
+    mean_flight_altitude_m,
     normalize_heading_deg,
     summarize_manifest,
     utm_epsg_from_lonlat,
@@ -284,6 +285,89 @@ def test_uav_visloc_manifest_matches_the_published_map_corners() -> None:
     assert splits["08"] == splits["09"] == "val"
     # Regions seen during development must never become test regions.
     assert {i for i, split in splits.items() if split == "test"} <= {"09", "10", "11"}
+
+
+def test_uav_visloc_manifest_has_the_ground_heights_and_the_measured_camera_angle() -> None:
+    """Regression: heights above sea level were used as heights above ground."""
+    repo_root = Path(__file__).resolve().parents[1]
+    manifest = load_split_manifest(repo_root / "configs" / "uav_visloc_splits.yaml")
+    ground = {r.region_id: r.ground_elevation_m for r in manifest.regions}
+    assert ground == {
+        "01": 18.0,
+        "02": 16.0,
+        "03": 4.0,
+        "04": 4.0,
+        "05": 1938.0,
+        "06": 535.0,
+        "08": 2.0,
+        "09": 3.0,
+        "10": 480.0,
+        "11": 1795.0,
+    }
+    assert {r.camera.fov_deg for r in manifest.regions} == {52.4}
+
+
+def _official_flight(tmp_path: Path, rows: list[str]) -> tuple[UAVVisLocDataset, RegionSplit]:
+    """Region 01 of the test tree with other CSV rows: ``name,time,height``. Ground is at 1000 m."""
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    region = replace(manifest.regions[0], ground_elevation_m=1000.0)
+    lines = ["filename,date,lat,lon,height,Phi1"]
+    for row in rows:
+        name, time, height = row.split(",")
+        lines.append(f"{name}.tif,2024-06-01T{time},28.24,113.0,{height},0")
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
+        _write_rgb_tiff(data_dir / region.flight_dir / f"{name}.tif", image)
+    (data_dir / region.metadata_csv).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    regions = (region, *manifest.regions[1:])
+    return UAVVisLocDataset(data_dir, replace(manifest, regions=regions)), region
+
+
+def test_heights_above_sea_level_become_heights_above_ground(tmp_path: Path) -> None:
+    dataset, region = _official_flight(tmp_path, ["a,10:00:00,1300", "b,10:00:02,1310.5"])
+    frames = dataset.load_flight(region).frames
+    assert [f.altitude_m for f in frames] == [300.0, 310.5]
+    # The angle is 90 deg, so the photo is twice as wide as the drone is high.
+    assert [f.footprint_m for f in frames] == pytest.approx([600.0, 621.0])
+    csv_path = dataset.data_dir / region.metadata_csv
+    folder = dataset.data_dir / region.flight_dir
+    assert mean_flight_altitude_m(csv_path, folder, region.ground_elevation_m) == 305.25
+
+    # ``altitude_m`` is above ground already.
+    text = csv_path.read_text(encoding="utf-8").replace("height", "altitude_m")
+    csv_path.write_text(text, encoding="utf-8")
+    assert [f.altitude_m for f in dataset.load_flight(region).frames] == [1300.0, 1310.5]
+
+
+def test_flight_listed_out_of_order_is_sorted_and_ground_photos_are_left_out(
+    tmp_path: Path,
+) -> None:
+    """Regression: region 06 lists the end of the flight first, then photos taken on the ground."""
+    rows = ["d,11:00:05,1300", "e,11:00:07,1302"]  # the end of the flight
+    rows += ["x,10:29:11,960", "y,10:29:12,1040"]  # on the ground, which is not flat
+    rows += ["b,10:43:23,1298", "c,10:43:25,1300"]
+    dataset, region = _official_flight(tmp_path, rows)
+    flight = dataset.load_flight(region)
+    assert [f.frame_id for f in flight.frames] == ["b", "c", "d", "e"]
+    assert [f.sequence_index for f in flight.frames] == [0, 1, 2, 3]
+    assert flight.frames_on_ground == 2
+    check = check_region(dataset.data_dir, region)
+    assert (check.on_ground, check.complete) == (("x.tif", "y.tif"), True)
+    # The GCS sizes its tiles with this mean, so it must be the same photos.
+    mean = mean_flight_altitude_m(
+        dataset.data_dir / region.metadata_csv,
+        dataset.data_dir / region.flight_dir,
+        region.ground_elevation_m,
+    )
+    assert mean == 300.0
+
+
+def test_wrong_ground_height_is_an_error(tmp_path: Path) -> None:
+    """A flight below its ground must not turn into an empty or a shorter one."""
+    dataset, region = _official_flight(tmp_path, ["a,10:00:00,900", "b,10:00:02,910"])
+    with pytest.raises(ValueError, match="altitude_m must be positive"):
+        dataset.load_flight(region)
+    with pytest.raises(ValueError, match="ground_elevation_m"):
+        replace(region, ground_elevation_m=float("nan"))
 
 
 def test_test_split_guard_blocks_default_access(tmp_path: Path) -> None:
@@ -580,6 +664,7 @@ def _write_manifest(path: Path, manifest: SplitManifest) -> Path:
                 "camera": {"model": r.camera.model, "fov_deg": r.camera.fov_deg},
                 "flight_dir": r.flight_dir,
                 "metadata_csv": r.metadata_csv,
+                "ground_elevation_m": r.ground_elevation_m,
                 "satellite_map": list(r.satellite_maps)
                 if len(r.satellite_maps) > 1
                 else r.satellite_map,
@@ -605,6 +690,7 @@ def test_partial_flight_is_recorded_in_the_scene(tmp_path: Path) -> None:
         "region_id": "01",
         "terrain": "agricultural",
         "frames_missing": 1,
+        "frames_on_ground": 0,
     }
     (data_dir / manifest.regions[0].satellite_maps[0]).unlink()
     with pytest.raises(FileNotFoundError, match="satellite map not found"):
@@ -643,6 +729,12 @@ def test_check_script(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert ["07", "val", "2/3", "1", "yes"] in [
         line.split() for line in capsys.readouterr().out.splitlines()
     ]
+    csv_path = data_dir / manifest.regions[0].metadata_csv
+    rows = csv_path.read_text(encoding="utf-8")
+    csv_path.write_text(rows + "01_0002.tif,2024-06-01T10:00:09,28.24,113.0,1,0,0,0\n", "utf-8")
+    script.main(args)
+    assert "region 01: 1 photo(s) taken on the ground are not used" in capsys.readouterr().out
+    csv_path.write_text(rows, encoding="utf-8")
     _drop_csv_column(data_dir, manifest.regions[0], "Phi1")
     assert script.main(args) == 1
     out = capsys.readouterr().out

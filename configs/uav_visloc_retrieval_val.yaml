@@ -26,7 +26,7 @@ evaluation:
   radii_m: [100.0, 250.0, 500.0, null]
   heading_errors_deg: [0.0, 10.0, 30.0]
   ks: [1, 5, 10]
-  # Recorded heights: about 405 m (01, 02), 465-555 m (03, 04, 08), 500-840 m (06), 2310 m (05).
+  # Above ground: about 300 m (06), 375-390 m (01, 02, 05), 460-550 m (03, 04, 08).
   altitude_bins_m: [0.0, 450.0, 600.0, 1000.0, 2400.0]
   alpha: 0.05
   confidence: 0.95
