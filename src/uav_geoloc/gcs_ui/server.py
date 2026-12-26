@@ -260,6 +260,9 @@ def _dispatch_tab3(
     return _json_response(service.handle(route, parsed, engine, manager), status=status)
 
 
+_MAX_DISCARDED_BYTES = 1_000_000
+
+
 class GCSHTTPServer(ThreadingHTTPServer):
     """Threading HTTP server holding a reference to the active ``ExecutionBackend``."""
 
@@ -315,11 +318,11 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             self.server.engine = self.server.backend.engine
 
     def _refuse_unauthorized(self) -> bool:
-        """Answer 401 without reading the body if a token is required and not given."""
+        """Answer 401 if a token is required and not given."""
         token = self.server.auth_token
         if token is None or is_authorized(self.headers.get("Authorization"), token):
             return False
-        self.close_connection = True
+        self._discard_body()
         self._write(*_json_response({"error": "Missing or wrong bearer token"}, status=401))
         return True
 
@@ -338,6 +341,12 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
         )
         self._write(status, ctype, body)
 
+    def _discard_body(self) -> None:
+        """Read a refused request to the end, or closing the connection can drop the answer."""
+        self.close_connection = True
+        length = int(self.headers.get("Content-Length", "0"))
+        self.rfile.read(max(0, min(length, _MAX_DISCARDED_BYTES)))
+
     def do_POST(self) -> None:
         if self._refuse_unauthorized():
             return
@@ -346,7 +355,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             and self.headers.get_content_type() != "application/json"
         ):
             # Other websites can only send this type after a CORS check, which never succeeds here.
-            self.close_connection = True
+            self._discard_body()
             self._write(*_json_response({"error": "Send application/json"}, status=415))
             return
         length = int(self.headers.get("Content-Length", "0"))

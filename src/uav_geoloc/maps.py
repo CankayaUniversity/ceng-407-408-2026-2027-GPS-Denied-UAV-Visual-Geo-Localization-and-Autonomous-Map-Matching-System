@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import shutil
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -15,19 +20,75 @@ _GRID_TOLERANCE_PX = 0.01
 
 def load_utm_map(
     path: str | Path | Sequence[str | Path],
+    *,
+    cache_dir: Path | None = None,
 ) -> tuple[np.ndarray, tuple[float, ...], int]:
     """Return (rgb array HxWx3, affine tuple, EPSG code).
 
     Several paths are the parts of one map and are joined by their geotransforms.
     The whole map is read into memory; very large maps need windowed reads.
+    With ``cache_dir``, an uncompressed copy of the result is kept there for the next time. Use a
+    fast local folder: copies are as large as the maps in memory.
     """
+    paths = [path] if isinstance(path, str | Path) else list(path)
+    if cache_dir is None or not paths:
+        return _read_utm_map(paths)
+    entry = cache_dir / _map_digest(paths)
+    try:
+        return _load_copy(entry)
+    except (OSError, ValueError, KeyError):
+        pass  # no copy yet, or a damaged one
+    result = _read_utm_map(paths)
+    _save_copy(entry, *result)
+    return result
+
+
+def _map_digest(paths: Sequence[str | Path]) -> str:
+    """Identify map files by path, size and time of change, and by what reprojects them."""
+    import rasterio
+
+    files = [(str(Path(p).resolve()), os.stat(p).st_size, os.stat(p).st_mtime_ns) for p in paths]
+    key = json.dumps([files, rasterio.__version__, rasterio.__gdal_version__])
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def _load_copy(entry: Path) -> tuple[np.ndarray, tuple[float, ...], int]:
+    import numpy as np
+
+    info = json.loads((entry / "info.json").read_text(encoding="utf-8"))
+    image = np.load(entry / "map.npy", allow_pickle=False)
+    return image, tuple(info["transform"]), int(info["epsg"])
+
+
+def _save_copy(entry: Path, image: np.ndarray, transform: tuple[float, ...], epsg: int) -> None:
+    """Save a map for ``_load_copy``. The map is usable without it, so a full disk is no error."""
+    import numpy as np
+
+    temporary: str | None = None
+    try:
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(entry.parent).free < 2 * image.nbytes:
+            return
+        temporary = tempfile.mkdtemp(dir=entry.parent)
+        np.save(Path(temporary) / "map.npy", image)
+        info = json.dumps({"transform": transform, "epsg": epsg})
+        (Path(temporary) / "info.json").write_text(info, encoding="utf-8")
+        shutil.rmtree(entry, ignore_errors=True)
+        os.replace(temporary, entry)  # a copy is either complete or missing
+    except OSError:
+        pass
+    finally:
+        if temporary is not None:
+            shutil.rmtree(temporary, ignore_errors=True)
+
+
+def _read_utm_map(paths: Sequence[str | Path]) -> tuple[np.ndarray, tuple[float, ...], int]:
     import numpy as np
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.vrt import WarpedVRT
     from rasterio.warp import transform_bounds
 
-    paths = [path] if isinstance(path, str | Path) else list(path)
     source = str(paths[0]) if len(paths) == 1 else _mosaic_vrt(paths)
     with rasterio.open(source) as src:
         if src.crs is None:

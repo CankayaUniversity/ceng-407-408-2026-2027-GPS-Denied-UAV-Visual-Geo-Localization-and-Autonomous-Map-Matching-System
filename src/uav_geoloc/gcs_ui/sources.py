@@ -12,7 +12,13 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from uav_geoloc.config import parse_area
-from uav_geoloc.data import FlightFrame, RegionSplit, TestSplitAccessError, UAVVisLocDataset
+from uav_geoloc.data import (
+    FlightFrame,
+    RegionSplit,
+    TestSplitAccessError,
+    UAVVisLocDataset,
+    mean_flight_altitude_m,
+)
 from uav_geoloc.datasets.swissimage_fetch import (
     fetch_map_and_queries,
     load_areas,
@@ -38,6 +44,7 @@ class SourceContext:
     data_dir: Path
     artifacts_dir: Path | None = None
     cache_dir: Path | None = None
+    map_cache_dir: Path | None = None
     manifest_path: Path = DEFAULT_MANIFEST_PATH
 
     def resolve(self, raw: str | Path) -> Path:
@@ -136,6 +143,7 @@ def _load_geotiff_scene(
         frames=frames,
         query_map_path=query_map_path,
         more_map_parts=more_map_parts,
+        map_cache_dir=ctx.map_cache_dir,
     )
 
 
@@ -390,12 +398,19 @@ class UAVVisLocSource:
                 "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
             )
         if mode == "map_crops":
+            altitude_m = params.get("altitude_m")
+            if altitude_m is None:
+                # The same tiles as with real photos, so cached features are shared too.
+                recorded = mean_flight_altitude_m(
+                    ctx.resolve(region.metadata_csv), ctx.resolve(region.flight_dir)
+                )
+                altitude_m = recorded if recorded is not None else 80.0
             return _load_geotiff_scene(
                 ctx,
                 request,
                 self.source_id,
                 map_path,
-                altitude_m=float(params.get("altitude_m", 80.0)),
+                altitude_m=float(altitude_m),
                 fov_deg=float(params.get("fov_deg", region.camera.fov_deg)),
                 more_map_parts=more_parts,
             )
@@ -503,12 +518,14 @@ class DataSourceRegistry:
         artifacts_dir: Path | None = None,
         manifest_path: Path = DEFAULT_MANIFEST_PATH,
         cache_dir: Path | None = None,
+        map_cache_dir: Path | None = None,
         adapters: Sequence[DataSourceAdapter] | None = None,
     ) -> None:
         self.context = SourceContext(
             data_dir=Path(data_dir),
             artifacts_dir=Path(artifacts_dir) if artifacts_dir is not None else None,
             cache_dir=Path(cache_dir) if cache_dir is not None else None,
+            map_cache_dir=Path(map_cache_dir) if map_cache_dir is not None else None,
             manifest_path=Path(manifest_path),
         )
         self._adapters: dict[str, DataSourceAdapter] = {}

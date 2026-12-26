@@ -836,12 +836,13 @@
         </div>
       </div>
       <label class="check-inline" for="ctrl-source-stub">
-        <input id="ctrl-source-stub" type="checkbox" checked />
+        <input id="ctrl-source-stub" type="checkbox" />
         <span>Stub extractor</span>
       </label>
       <button id="btn-load-scene" class="btn-primary btn-compact" type="button">Load Scene</button>
       <span id="source-error" class="source-hint hidden"></span>
     </div>
+    <div id="stub-warning" class="status-banner rejected hidden" role="status">Stub model active: the results only test the interface and say nothing about accuracy. Untick "Stub extractor" and press Load Scene to use DINOv2.</div>
   </header>
 
   <nav class="tab-bar" role="tablist" aria-label="GCS Workbench Views">
@@ -1963,7 +1964,8 @@
       const w = state.map.width;
       const h = state.map.height;
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      const strokeBase = Math.max(2, Math.round(Math.max(w, h) / 400));
+      // The map always fills the panel's width, so sizes based on it look the same on every map.
+      const strokeBase = w / 400;
 
       // In static mode, show all clickable sample UAV pins faintly
       if (state.mode === "static" && state.staticBundle) {
@@ -2012,7 +2014,7 @@
           x: tile.col + strokeBase * 2,
           y: tile.row + strokeBase * 6,
           fill: isTop1 ? "#7dd3fc" : "#cbd5e1",
-          "font-size": Math.max(11, Math.round(strokeBase * 5)),
+          "font-size": strokeBase * 5,
           "font-family": "ui-monospace, monospace",
           "font-weight": "700",
         });
@@ -2071,7 +2073,7 @@
             "stroke-width": strokeBase * 0.9,
           }));
         }
-        const arrowLen = Math.max(24, Math.round(Math.max(w, h) / 28));
+        const arrowLen = w / 28;
         if (res.ground_truth_heading_deg !== null && res.ground_truth_heading_deg !== undefined) {
           const x2 = gt.col + Math.sin(hdgRad) * arrowLen;
           const y2 = gt.row - Math.cos(hdgRad) * arrowLen;
@@ -2091,7 +2093,7 @@
         const pred = utmToPixel(res.predicted_xy[0], res.predicted_xy[1]);
         if (res.heading_deg !== null && res.heading_deg !== undefined) {
           const pRad = (res.heading_deg * Math.PI) / 180;
-          const arrowLen = Math.max(20, Math.round(Math.max(w, h) / 34));
+          const arrowLen = w / 34;
           svg.appendChild(svgEl("line", {
             x1: pred.col, y1: pred.row,
             x2: pred.col + Math.sin(pRad) * arrowLen,
@@ -2590,15 +2592,17 @@
     async function waitForSceneJob(jobId, onWait) {
       const started = Date.now();
       let failures = 0;
+      let step = "";
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
-        onWait(Math.round((Date.now() - started) / 1000));
+        onWait(Math.round((Date.now() - started) / 1000), step);
         let job;
         try {
           const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
           job = await resp.json();
           if (!resp.ok) throw new Error(job.error || `HTTP ${resp.status}`);
           failures = 0;
+          step = job.step || "";
         } catch (err) {
           // A tunnel can drop single requests while the load goes on.
           failures += 1;
@@ -2641,6 +2645,11 @@
       $("models-status").textContent = message;
     }
 
+    // VLAD is fitted while loading, which is only allowed on dev.
+    function sceneDescriptors(useStub, split) {
+      return !useStub && split === "dev" ? ["cls", "gem", "vlad"] : ["cls", "gem"];
+    }
+
     async function loadSelectedScene() {
       if (state.mode !== "live") return;
       const source = $("ctrl-source").value;
@@ -2660,7 +2669,7 @@
           body: JSON.stringify({
             source,
             params,
-            descriptors: useStub ? ["cls", "gem"] : ["cls", "gem", "vlad"],
+            descriptors: sceneDescriptors(useStub, params.split),
             use_stub: useStub,
             async: true,
           }),
@@ -2669,7 +2678,7 @@
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
         // An older backend on Colab answers with the scene itself instead of a job.
         if (data.job_id) {
-          await waitForSceneJob(data.job_id, (s) => { btn.textContent = `Loading... ${s} s`; });
+          await waitForSceneJob(data.job_id, (s, step) => { btn.textContent = `${step || "Loading"}... ${s} s`; });
           const stateResp = await fetch("/api/state");
           data = await stateResp.json();
           if (!stateResp.ok) throw new Error(data.error || `HTTP ${stateResp.status}`);
@@ -2735,8 +2744,17 @@
       }
     }
 
+    // Load Scene without any change must load the same scene again.
+    function syncSceneControls(map) {
+      const stub = map.model_name === "stub-offline";
+      $("ctrl-source-stub").checked = stub;
+      $("stub-warning").classList.toggle("hidden", !stub);
+      if (map.name.startsWith("synthetic_")) $("ctrl-map-size").value = map.width;
+    }
+
     function applyMapHeader(map, artifacts) {
       state.map = map;
+      syncSceneControls(map);
       $("badge-map").textContent = map.name;
       $("badge-crs").textContent = map.epsg ? `UTM EPSG:${map.epsg}` : "Local Metric";
       $("badge-tiles").textContent = String(map.num_tiles);
@@ -3404,14 +3422,14 @@
       if (!h2h.result || !state.map) return;
       const { width, height } = state.map;
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-      const base = Math.max(2, Math.round(Math.max(width, height) / 400));
+      const base = width / 400;
       const query = h2h.result.query_meta;
       const gt = utmToPixel(query.ground_truth_xy[0], query.ground_truth_xy[1]);
 
       const drawPose = (p, heading, color) => {
         if (heading !== null && heading !== undefined) {
           const rad = (heading * Math.PI) / 180;
-          const length = Math.max(24, Math.max(width, height) / 28);
+          const length = width / 28;
           svg.appendChild(svgEl("line", {
             x1: p.col, y1: p.row,
             x2: p.col + Math.sin(rad) * length, y2: p.row - Math.cos(rad) * length,

@@ -6,6 +6,7 @@ import json
 import math
 import threading
 import time
+import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +31,9 @@ from uav_geoloc.gcs_ui.schema import (
     PerturbationStepPayload,
     TileCandidatePayload,
     encode_png_data_url,
+    shrink_map,
 )
+from uav_geoloc.gcs_ui.steps import report_step
 from uav_geoloc.maps import load_utm_map
 from uav_geoloc.matching import (
     LocalMatcher,
@@ -363,6 +366,16 @@ class QuerySample:
     frame_id: str | None = None
 
 
+def _saved_vocabulary(path: Path | None) -> VladPCA | None:
+    """Load a VLAD vocabulary saved by an earlier load, or ``None`` if it is missing or damaged."""
+    if path is None or not path.is_file():
+        return None
+    try:
+        return VladPCA.load(path)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        return None
+
+
 def _prepare_descriptors_and_extractor(
     crops: list[np.ndarray],
     *,
@@ -385,27 +398,11 @@ def _prepare_descriptors_and_extractor(
 
     if extractor is None:
         vlad_obj: VladPCA | Path | None = vlad_model_path
+        report_step("Loading DINOv2")
         dino = DinoV2Extractor(model_name=model_name, vlad=vlad_obj)
-        if wants_vlad and dino.vlad is None:
-            if split != "dev":
-                raise ValueError(
-                    "VLAD+PCA must be fitted on 'dev' split only to prevent leakage; "
-                    f"got split={split!r}"
-                )
-            dino.fit_vlad(
-                crops,
-                num_clusters=_VLAD_CLUSTERS,
-                out_dim=_VLAD_DIM,
-                batch_size=batch_size,
-                seed=seed,
-            )
-
-        def compute() -> dict[str, np.ndarray]:
-            return _describe_batched(dino, crops, batch_size=batch_size)
-
-        if feature_cache is None:
-            raw_desc = compute()
-        else:
+        key: FeatureCacheKey | None = None
+        vocabulary: Path | None = None
+        if feature_cache is not None:
             key = FeatureCacheKey(
                 dataset=feature_cache.dataset,
                 split=feature_cache.split,
@@ -423,6 +420,34 @@ def _prepare_descriptors_and_extractor(
                 seed=seed if wants_vlad and vlad_model_path is None else None,
                 vlad_model_path=str(vlad_model_path) if wants_vlad and vlad_model_path else None,
             )
+            features_file = feature_cache.cache_dir / key.filename()
+            vocabulary = features_file.with_name(f"{features_file.stem}_vlad.npz")
+        if wants_vlad and dino.vlad is None:
+            if split != "dev":
+                raise ValueError(
+                    "VLAD+PCA must be fitted on 'dev' split only to prevent leakage; "
+                    f"got split={split!r}"
+                )
+            dino.vlad = _saved_vocabulary(vocabulary)
+            if dino.vlad is None:
+                report_step("Fitting VLAD")
+                fitted = dino.fit_vlad(
+                    crops,
+                    num_clusters=_VLAD_CLUSTERS,
+                    out_dim=_VLAD_DIM,
+                    batch_size=batch_size,
+                    seed=seed,
+                )
+                if vocabulary is not None:
+                    fitted.save(vocabulary)
+
+        def compute() -> dict[str, np.ndarray]:
+            report_step("Computing tile features")
+            return _describe_batched(dino, crops, batch_size=batch_size)
+
+        if feature_cache is None or key is None:
+            raw_desc = compute()
+        else:
             raw_desc, _hit, _path = get_or_compute_tile_features(
                 feature_cache.cache_dir, key, compute, metadata={"source": "gcs_ui"}
             )
@@ -466,7 +491,7 @@ class GCSSceneEngine:
         model_name: str,
         extractor: ExtractorFn,
         artifacts_dir: Path | None = None,
-        map_preview_max_side: int = 1000,
+        map_preview_max_width: int = 1000,
         split: str = "dev",
         source_id: str = "synthetic",
         retriever: TileRetriever | None = None,
@@ -525,7 +550,9 @@ class GCSSceneEngine:
             num_tiles=len(tiles),
             descriptors=tuple(self.tile_descriptors.keys()),
             model_name=model_name,
-            image_data_url=encode_png_data_url(self.map_image, max_side=map_preview_max_side),
+            image_data_url=encode_png_data_url(
+                shrink_map(self.map_image, max_width=map_preview_max_width)
+            ),
         )
 
     @classmethod
@@ -609,6 +636,7 @@ class GCSSceneEngine:
         frames: Sequence[FlightFrame] = (),
         query_map_path: Path | None = None,
         more_map_parts: Sequence[Path] = (),
+        map_cache_dir: Path | None = None,
     ) -> GCSSceneEngine:
         """Load a UTM GeoTIFF, tile it, and index DINOv2 features, cached or computed now.
 
@@ -616,7 +644,10 @@ class GCSSceneEngine:
         With ``query_map_path``, crops are rendered from that imagery (another survey year).
         ``more_map_parts`` are the other files of a map that comes in parts.
         """
-        image, raw_transform, epsg = load_utm_map([map_path, *more_map_parts])
+        report_step("Reading the map")
+        image, raw_transform, epsg = load_utm_map(
+            [map_path, *more_map_parts], cache_dir=map_cache_dir
+        )
         transform = (
             float(raw_transform[0]),
             float(raw_transform[1]),
@@ -627,7 +658,9 @@ class GCSSceneEngine:
         )
         query_image: np.ndarray | None = None
         if query_map_path is not None:
-            query_image, query_transform, query_epsg = load_utm_map(str(query_map_path))
+            query_image, query_transform, query_epsg = load_utm_map(
+                query_map_path, cache_dir=map_cache_dir
+            )
             if (query_transform, query_epsg) != (raw_transform, epsg):
                 raise ValueError("Query imagery and map must share one pixel grid")
         metres_per_pixel = abs(transform[0])
@@ -648,6 +681,7 @@ class GCSSceneEngine:
             vlad_model_path=vlad_model_path,
             feature_cache=feature_cache,
         )
+        report_step("Preparing the view")
         return cls(
             name=map_path.stem,
             map_image=image,
