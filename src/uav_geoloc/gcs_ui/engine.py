@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -67,6 +68,18 @@ _VLAD_CLUSTERS = 32
 _VLAD_DIM = 256
 VALID_STAGE3_MATCHERS: tuple[str, ...] = ("none", "stub", "superpoint_lightglue", "loftr")
 VALID_STAGE4_POSES: tuple[str, ...] = ("none", "stub", "roma")
+
+
+# Loading a matcher takes much longer than using it, so each one is kept for later queries.
+_MATCHERS: dict[Callable[[], Any], Any] = {}
+_MATCHERS_LOCK = threading.Lock()
+
+
+def _shared_matcher(load: Callable[[], Any]) -> Any:
+    with _MATCHERS_LOCK:
+        if load not in _MATCHERS:
+            _MATCHERS[load] = load()
+        return _MATCHERS[load]
 
 
 def _extract_grid_patches(image: np.ndarray, grid: int = 4) -> np.ndarray:
@@ -986,10 +999,10 @@ class GCSSceneEngine:
                 else (
                     _OfflineStubLocalMatcher()
                     if stage3_matcher == "stub"
-                    else (
-                        SuperPointLightGlueMatcher()
+                    else _shared_matcher(
+                        SuperPointLightGlueMatcher
                         if stage3_matcher == "superpoint_lightglue"
-                        else LoFTRMatcher()
+                        else LoFTRMatcher
                     )
                 )
             )
@@ -1032,7 +1045,11 @@ class GCSSceneEngine:
             active_dense = (
                 dense_matcher
                 if dense_matcher is not None
-                else (_OfflineStubDenseMatcher() if stage4_pose == "stub" else RoMaMatcher())
+                else (
+                    _OfflineStubDenseMatcher()
+                    if stage4_pose == "stub"
+                    else _shared_matcher(RoMaMatcher)
+                )
             )
             pose_estimate = estimate_pose_from_candidates(
                 aligned_u8,
