@@ -68,7 +68,7 @@ def parse_folder_id(value: str) -> str:
     link = re.search(r"/folders/([\w-]+)", text)
     folder_id = link.group(1) if link else text
     if folder_id and not _FOLDER_ID.fullmatch(folder_id):
-        raise ValueError("The Drive folder must be a folder link or its ID")
+        raise ValueError("UAV_GEOLOC_DRIVE_FOLDER_ID must be a Drive folder ID")
     return folder_id
 
 
@@ -141,8 +141,8 @@ class ColabRuntime:
         if gpu not in GPUS:
             raise ValueError(f"gpu must be one of {', '.join(GPUS)}")
         use_drive = params.get("use_drive") is True
-        folder = str(params.get("drive_folder") or "")
-        folder_id = parse_folder_id(folder or os.environ.get("UAV_GEOLOC_DRIVE_FOLDER_ID", ""))
+        # Only from the untracked .env file, so the page and the API never handle this private link.
+        folder_id = parse_folder_id(os.environ.get("UAV_GEOLOC_DRIVE_FOLDER_ID", ""))
         with self._lock:
             if self._state in _ACTIVE:
                 raise BackendError("Colab is already running or starting", status_code=409)

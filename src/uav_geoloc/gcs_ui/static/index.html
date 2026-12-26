@@ -761,10 +761,7 @@
         <input id="colab-drive" type="checkbox" />
         <span>Use Google Drive</span>
       </label>
-      <div class="source-group hidden" id="colab-folder-group">
-        <label for="colab-folder">Shared folder</label>
-        <input id="colab-folder" type="text" autocomplete="off" spellcheck="false" placeholder="link, or empty for My Drive/uav-geoloc" style="width:250px;" />
-      </div>
+      <span class="conn-note hidden" id="colab-folder-note"></span>
       <button id="btn-colab-start" class="btn-primary btn-compact" type="button">Start Colab</button>
       <button id="btn-colab-stop" class="btn-secondary btn-compact" type="button" disabled>Stop Colab</button>
       <span class="conn-note" id="colab-status" role="status">Uses compute units of your Colab account until it is stopped.</span>
@@ -2351,14 +2348,16 @@
       const busy = COLAB_BUSY.includes(info.state);
       $("btn-colab-start").disabled = busy || !info.available;
       $("btn-colab-stop").disabled = !busy || info.state === "stopping";
-      for (const id of ["colab-gpu", "colab-drive", "colab-folder"]) $(id).disabled = busy;
+      for (const id of ["colab-gpu", "colab-drive"]) $(id).disabled = busy;
       if (busy) {
         $("btn-conn-connect").disabled = true;
         $("btn-conn-disconnect").disabled = true;
       } else if (COLAB_BUSY.includes(before)) {
         fetchConnection();
       }
-      if (info.drive_folder_configured) $("colab-folder").placeholder = "from your .env file";
+      $("colab-folder-note").textContent = info.drive_folder_configured
+        ? "Shared folder from your .env file"
+        : "My Drive/uav-geoloc. For a shared folder, set UAV_GEOLOC_DRIVE_FOLDER_ID in .env and restart.";
       if (info.state === "running") {
         $("colab-status").textContent = `Colab is running. It stops by itself after ${info.idle_minutes} minutes without use.`;
       } else if (busy) {
@@ -3654,13 +3653,12 @@
       showConnectionPanel($("connection-panel").classList.contains("hidden"));
     });
     $("colab-drive").addEventListener("change", (ev) => {
-      $("colab-folder-group").classList.toggle("hidden", !ev.target.checked);
+      $("colab-folder-note").classList.toggle("hidden", !ev.target.checked);
     });
     $("btn-colab-start").addEventListener("click", () => controlColab({
       action: "start",
       gpu: $("colab-gpu").value,
       use_drive: $("colab-drive").checked,
-      drive_folder: $("colab-drive").checked ? $("colab-folder").value.trim() : "",
     }));
     $("btn-colab-approved").addEventListener("click", () => controlColab({ action: "confirm_drive" }));
     $("btn-colab-stop").addEventListener("click", () => controlColab({ action: "stop" }));

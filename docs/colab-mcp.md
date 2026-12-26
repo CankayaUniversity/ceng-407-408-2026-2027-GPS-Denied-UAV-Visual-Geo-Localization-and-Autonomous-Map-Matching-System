@@ -236,8 +236,10 @@ The scenes, models and datasets run on Colab; the GUI runs on your machine and s
 - **Use Google Drive** is needed for UAV-VisLoc, and keeps pulled areas, tile features and results. Google asks
   for access in every new runtime: open the link in the panel, allow it with the account of the Colab CLI, and
   press the button next to it. Without Drive, everything is deleted with the runtime.
-- **Shared folder:** the link or ID of the team folder, or `UAV_GEOLOC_DRIVE_FOLDER_ID` in your local `.env`. Add a
-  shortcut to it to "My Drive" first. The folder `data` must be in it, or in exactly one of its folders. Results and
+- **Shared folder:** put the ID of the team folder into your untracked `.env` as `UAV_GEOLOC_DRIVE_FOLDER_ID` and
+  restart the GUI. It is the last part of the folder's address, after `/folders/`. Ask a team member for it: it must
+  never appear in this repository, in issues or in pull requests. Add a shortcut to the folder to "My Drive" first.
+  Without this setting, `My Drive/uav-geoloc` is used. The folder `data` must be in it, or in exactly one of its folders. Results and
   caches are written next to `data`.
 - **When it ends:** with Stop Colab, when you close the GUI server with Ctrl+C, or after 60 minutes without a
   request. If the GUI crashed, the next start uses the same runtime again.

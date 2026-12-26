@@ -156,9 +156,9 @@ def test_start_connects_and_stop_returns_to_the_local_scene(setup: Setup) -> Non
     assert not (setup.home / "session").exists()
 
 
-def test_drive_waits_for_the_approval(setup: Setup) -> None:
-    link = "https://drive.google.com/drive/u/2/folders/1AbC_dEf-GhIjK?usp=sharing"
-    setup.colab.update({"action": "start", "use_drive": True, "drive_folder": link})
+def test_drive_waits_for_the_approval(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UAV_GEOLOC_DRIVE_FOLDER_ID", "1AbC_dEf-GhIjK")
+    setup.colab.update({"action": "start", "use_drive": True, "drive_folder": "other-folder-id"})
     info = setup.wait("approval", "failed")
     assert info["approval_url"] == APPROVAL
     assert "1AbC_dEf-GhIjK" not in json.dumps(info)
@@ -247,8 +247,10 @@ def test_bad_input_is_refused(setup: Setup) -> None:
             setup.colab.update(params)
     assert parse_folder_id(" 1AbC_dEf-GhIjK ") == "1AbC_dEf-GhIjK"
     assert parse_folder_id("") == ""
+    link = "https://drive.google.com/drive/u/2/folders/1AbC_dEf-GhIjK?usp=sharing"
+    assert parse_folder_id(link) == "1AbC_dEf-GhIjK"
     for value in ("../../x", "https://example.com/abc", "$(id)aaaaaaaaaa"):
-        with pytest.raises(ValueError, match="folder"):
+        with pytest.raises(ValueError, match="FOLDER_ID"):
             parse_folder_id(value)
 
 
