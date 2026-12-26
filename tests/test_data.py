@@ -31,6 +31,14 @@ from uav_geoloc.data import (
     validate_disjoint_splits,
 )
 from uav_geoloc.datasets import load_dataset
+from uav_geoloc.retrieval_ablation import (
+    AblationDatasetConfig,
+    AblationEvalConfig,
+    AblationRetrievalConfig,
+    RetrievalAblationConfig,
+    load_uav_visloc_ablation_scenes,
+    run_retrieval_ablation,
+)
 from uav_geoloc.synthetic import make_world
 
 
@@ -379,6 +387,44 @@ def test_uav_visloc_adapter_integration_and_test_guard(tmp_path: Path) -> None:
 
 
 # ---------- incomplete regions ----------
+
+
+def test_descriptor_ablation_sees_the_whole_photo(tmp_path: Path) -> None:
+    """Regression: photos larger than ``frame_size`` must be reduced, not cut to their centre."""
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    path = _write_manifest(tmp_path / "manifest.yaml", manifest)
+    photo = np.zeros((480, 640, 3), dtype=np.uint8)
+    photo[:, :160, 0] = photo[:, 160:480, 1] = photo[:, 480:, 2] = 200  # red, green, blue
+    for region in manifest.regions[:2]:
+        for frame in sorted((data_dir / region.flight_dir).iterdir()):
+            _write_rgb_tiff(frame, photo)
+        csv_path = data_dir / region.metadata_csv
+        header, *rows = csv_path.read_text(encoding="utf-8").splitlines()
+        north_up = [",".join([*row.split(",")[:5], "0", "0", "0"]) for row in rows]
+        csv_path.write_text("\n".join([header, *north_up]) + "\n", encoding="utf-8")
+
+    seen: list[np.ndarray] = []
+
+    def tokens(images: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+        seen.extend(images)
+        patches = np.stack([img[:32, :32].reshape(16, -1) / 255.0 for img in images])
+        return patches.mean(axis=1).astype(np.float32), patches.astype(np.float32)
+
+    cfg = RetrievalAblationConfig(
+        name="whole-photo",
+        seed=0,
+        dataset=AblationDatasetConfig(name="uav_visloc", manifest_path=str(path), frame_size=64),
+        retrieval=AblationRetrievalConfig(vlad_clusters=2, vlad_dims=(4,), descriptors=("gem",)),
+        evaluation=AblationEvalConfig(radii_m=(None,), heading_errors_deg=(0.0,), n_boot=10),
+    )
+    scenes = load_uav_visloc_ablation_scenes(cfg.dataset, data_dir, tmp_path)
+    run_retrieval_ablation(cfg, scenes, tokens)
+
+    queries = [img for img in seen if img.shape == (64, 64, 3)]  # the tiles are larger
+    assert len(queries) == 6  # 3 dev and 3 val frames
+    for query in queries:
+        colours = query[32].argmax(axis=1)
+        assert np.bincount(colours, minlength=3).tolist() == [16, 32, 16]
 
 
 def _remove_frames(data_dir: Path, region: RegionSplit, *indices: int) -> None:
