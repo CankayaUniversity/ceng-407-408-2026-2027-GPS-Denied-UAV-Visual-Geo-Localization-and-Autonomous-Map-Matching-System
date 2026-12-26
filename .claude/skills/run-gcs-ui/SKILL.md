@@ -37,7 +37,8 @@ Drive**, press **Start Colab**, open the approval link, allow access, and press 
 1. Choose the source and the split. Use `dev` or `val`. The `test` split is locked: never start with `--allow-test`
    during development.
 2. Leave **Stub extractor** off. A red bar is shown while the stub model is active.
-3. For UAV-VisLoc, set **Query frames** to **Real UAV photos** and enter the region.
+3. For UAV-VisLoc, set **Query frames** to **Real UAV photos** and choose the region. Regions that
+   cannot be loaded are greyed out with the reason.
 4. Press **Load Scene**. A large region can take several minutes the first time. Tile features are then cached.
 5. Optional: press **Preload all models** next to Stage 3 and 4, so the first query with them is fast.
 6. Click on the map to localize. Choose the matcher under Stage 3 and `roma` under Stage 4 for the full pipeline.

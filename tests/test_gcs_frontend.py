@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 import yaml
-from gcs_page import run_page_functions
+from gcs_page import page_html, run_page_functions
 
 from uav_geoloc.config import ConditionConfig
 from uav_geoloc.gcs_ui import (
@@ -713,3 +713,32 @@ def test_vlad_is_only_requested_where_it_may_be_fitted(tmp_path: Path) -> None:
         tmp_path, "sceneDescriptors", f"console.log(JSON.stringify({calls}));"
     )
     assert chosen == [["cls", "gem", "vlad"], ["cls", "gem"], ["cls", "gem"]]
+
+
+def test_region_dropdown_follows_split_and_query_frames(tmp_path: Path) -> None:
+    body = """
+      const src = { regions: [
+        { id: "01", split: "dev", problem: null, photo_problem: "no heading" },
+        { id: "02", split: "dev", problem: null, photo_problem: null },
+        { id: "03", split: "dev", problem: "map missing", photo_problem: null },
+        { id: "08", split: "val", problem: null, photo_problem: null },
+      ] };
+      console.log(JSON.stringify([
+        regionOptions(src, "dev", "real"),
+        regionOptions(src, "dev", "map_crops"),
+        regionOptions(src, "val", "real"),
+        regionOptions({}, "dev", "real"),
+      ]));
+    """
+    real, crops, val, older_server = run_page_functions(tmp_path, ("regionOptions",), body)
+    auto = {"value": "", "label": "auto", "disabled": False}
+    assert real == [
+        auto,
+        {"value": "01", "label": "01 (no heading)", "disabled": True},
+        {"value": "02", "label": "02", "disabled": False},
+        {"value": "03", "label": "03 (map missing)", "disabled": True},
+    ]
+    assert [o["disabled"] for o in crops] == [False, False, False, True]
+    assert [o["value"] for o in val] == ["", "08"]
+    assert older_server == [auto]
+    assert '<select id="ctrl-region-id"' in page_html()

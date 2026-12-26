@@ -829,7 +829,9 @@
         </div>
         <div class="source-group">
           <label for="ctrl-region-id">Region</label>
-          <input id="ctrl-region-id" type="text" placeholder="auto" style="width:60px;min-width:60px;" />
+          <select id="ctrl-region-id" title="Regions of the chosen split. Those that cannot be loaded show the reason." style="width:130px;min-width:130px;">
+            <option value="">auto</option>
+          </select>
         </div>
       </div>
       <label class="check-inline" for="ctrl-source-stub">
@@ -2554,6 +2556,33 @@
         if (src.splits.includes(cur)) splitSel.value = cur;
       }
       updateSwissAreas();
+      updateRegions();
+    }
+
+    // Map crops only need the map, while real photos also need usable flight metadata.
+    function regionOptions(src, split, queryFrames) {
+      const regions = ((src && src.regions) || []).filter((r) => r.split === split);
+      const options = regions.map((r) => {
+        const problem = r.problem || (queryFrames === "real" ? r.photo_problem : null);
+        return { value: r.id, label: problem ? `${r.id} (${problem})` : r.id, disabled: Boolean(problem) };
+      });
+      return [{ value: "", label: "auto", disabled: false }, ...options];
+    }
+
+    function updateRegions() {
+      const sel = $("ctrl-region-id");
+      const cur = sel.value;
+      const src = state.sources.find((s) => s.id === "uav_visloc");
+      const options = regionOptions(src, $("ctrl-source-split").value, $("ctrl-query-frames").value);
+      sel.innerHTML = "";
+      for (const { value, label, disabled } of options) {
+        const opt = document.createElement("option");
+        opt.value = value;
+        opt.textContent = label;
+        opt.disabled = disabled;
+        sel.appendChild(opt);
+      }
+      sel.value = options.some((o) => o.value === cur && !o.disabled) ? cur : "";
     }
 
     function swissAreas() {
@@ -2644,7 +2673,7 @@
         }
       } else if (source === "uav_visloc") {
         params.query_frames = $("ctrl-query-frames").value;
-        const region = $("ctrl-region-id").value.trim();
+        const region = $("ctrl-region-id").value;
         if (region) params.region_id = region;
       }
       return params;
@@ -3818,6 +3847,8 @@
 
     $("ctrl-source").addEventListener("change", updateSourceHint);
     $("ctrl-source-split").addEventListener("change", updateSwissAreas);
+    $("ctrl-source-split").addEventListener("change", updateRegions);
+    $("ctrl-query-frames").addEventListener("change", updateRegions);
     $("ctrl-swiss-area").addEventListener("change", updateSwissFields);
     $("btn-load-scene").addEventListener("click", loadSelectedScene);
     $("btn-load-models").addEventListener("click", loadModels);

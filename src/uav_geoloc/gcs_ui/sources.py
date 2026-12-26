@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -320,12 +321,58 @@ def _has_map(ctx: SourceContext, region: RegionSplit) -> bool:
     return all(ctx.resolve(part).is_file() for part in region.satellite_maps)
 
 
+def _same_region_id(first: str, second: str) -> bool:
+    """Compare region ids, where ``2`` and ``02`` are the same."""
+    return first.lstrip("0") == second.lstrip("0")
+
+
 class UAVVisLocSource:
     """UAV-VisLoc regions, queried with map crops or with the real UAV photos."""
 
     source_id = "uav_visloc"
 
+    def __init__(self) -> None:
+        # Metadata problems by CSV path, modification time and size, as Drive is slow to read.
+        self._metadata_problems: dict[tuple[str, int, int], str | None] = {}
+
+    def _photo_problem(
+        self, ctx: SourceContext, dataset: UAVVisLocDataset, region: RegionSplit
+    ) -> str | None:
+        """Return why the real photos of a dev or val region cannot be used, or ``None``."""
+        csv_path = ctx.resolve(region.metadata_csv)
+        if not csv_path.is_file():
+            return "metadata missing"
+        if not ctx.resolve(region.flight_dir).is_dir():
+            return "photos missing"
+        info = csv_path.stat()
+        key = (str(csv_path), info.st_mtime_ns, info.st_size)
+        if key not in self._metadata_problems:
+            try:
+                dataset.load_flight(region)
+                problem = None
+            except (OSError, ValueError, IndexError) as exc:
+                text = str(exc).replace(str(csv_path), csv_path.name)
+                problem = text or type(exc).__name__
+            self._metadata_problems[key] = problem
+        return self._metadata_problems[key]
+
+    def _describe_regions(
+        self, ctx: SourceContext, dataset: UAVVisLocDataset
+    ) -> list[dict[str, Any]]:
+        def describe(region: RegionSplit) -> dict[str, Any]:
+            return {
+                "id": region.region_id,
+                "split": region.split,
+                "problem": None if _has_map(ctx, region) else "map missing",
+                "photo_problem": self._photo_problem(ctx, dataset, region),
+            }
+
+        regions = [r for split in DEFAULT_ALLOWED_SPLITS for r in dataset.list_regions(split)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            return list(pool.map(describe, regions))
+
     def probe(self, ctx: SourceContext) -> dict[str, Any]:
+        regions: list[dict[str, Any]] = []
         ready_region: str | None = None
         ready_split: str = "dev"
         if ctx.manifest_path.is_file():
@@ -335,14 +382,10 @@ class UAVVisLocSource:
                     manifest_path=ctx.manifest_path,
                     verify_files=False,
                 )
-                for split in DEFAULT_ALLOWED_SPLITS:
-                    for region in dataset.list_regions(split, allow_test=False):
-                        if _has_map(ctx, region):
-                            ready_region = region.region_id
-                            ready_split = split
-                            break
-                    if ready_region is not None:
-                        break
+                regions = self._describe_regions(ctx, dataset)
+                ready = next((r for r in regions if r["problem"] is None), None)
+                if ready is not None:
+                    ready_region, ready_split = ready["id"], ready["split"]
             except (OSError, ValueError):
                 ready_region = None
 
@@ -352,6 +395,7 @@ class UAVVisLocSource:
                 "label": "UAV-VisLoc (dev / val)",
                 "status": "ready",
                 "hint": f"Region {ready_region} ({ready_split}) ready under {ctx.data_dir}.",
+                "regions": regions,
                 "defaults": {
                     "split": ready_split,
                     "region_id": ready_region,
@@ -368,6 +412,7 @@ class UAVVisLocSource:
                 "Download UAV-VisLoc regions into UAV_GEOLOC_DATA_DIR/uav_visloc/<id>/ "
                 "(only dev and val splits are exposed; test split is locked)."
             ),
+            "regions": regions,
             "defaults": {
                 "split": "dev",
                 "region_id": "01",
@@ -388,7 +433,7 @@ class UAVVisLocSource:
             manifest_path=ctx.resolve(str(manifest_raw)) if manifest_raw else ctx.manifest_path,
             verify_files=False,
         )
-        region = self._select_region(ctx, request, dataset)
+        region = self._select_region(ctx, request, dataset, real_photos=mode == "real")
         map_path, *more_parts = (ctx.resolve(part) for part in region.satellite_maps)
         absent = [path for path in (map_path, *more_parts) if not path.is_file()]
         if absent:
@@ -432,23 +477,33 @@ class UAVVisLocSource:
             more_map_parts=more_parts,
         )
 
-    @staticmethod
     def _select_region(
-        ctx: SourceContext, request: SceneRequest, dataset: UAVVisLocDataset
+        self,
+        ctx: SourceContext,
+        request: SceneRequest,
+        dataset: UAVVisLocDataset,
+        *,
+        real_photos: bool,
     ) -> RegionSplit:
-        """Return the requested region, or the first one of the split whose map is present."""
+        """Return the requested region, or the first one of the split that can be loaded."""
         split = request.split
         regions = dataset.list_regions(split, allow_test=request.allow_test)
         if not regions:
             raise ValueError(f"No UAV-VisLoc regions found for split {split!r}")
         requested_id = request.params.get("region_id")
         if requested_id is None:
-            present = (r for r in regions if _has_map(ctx, r))
-            return next(present, regions[0])
+            present = [r for r in regions if _has_map(ctx, r)]
+            if real_photos and split in DEFAULT_ALLOWED_SPLITS:
+                usable = (r for r in present if self._photo_problem(ctx, dataset, r) is None)
+                present = [*usable, *present]
+            return present[0] if present else regions[0]
         for region in regions:
-            if region.region_id == str(requested_id):
+            if _same_region_id(region.region_id, str(requested_id).strip()):
                 return region
-        raise ValueError(f"UAV-VisLoc region {requested_id!r} not found in split {split!r}")
+        raise ValueError(
+            f"UAV-VisLoc region {requested_id!r} not found in split {split!r}. "
+            f"Its regions are: {', '.join(r.region_id for r in regions)}"
+        )
 
 
 class CustomGeoTiffSource:
