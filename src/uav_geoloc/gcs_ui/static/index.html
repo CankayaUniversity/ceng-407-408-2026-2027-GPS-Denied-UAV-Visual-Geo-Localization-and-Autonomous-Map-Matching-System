@@ -2577,15 +2577,17 @@
     async function waitForSceneJob(jobId, onWait) {
       const started = Date.now();
       let failures = 0;
+      let step = "";
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
-        onWait(Math.round((Date.now() - started) / 1000));
+        onWait(Math.round((Date.now() - started) / 1000), step);
         let job;
         try {
           const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
           job = await resp.json();
           if (!resp.ok) throw new Error(job.error || `HTTP ${resp.status}`);
           failures = 0;
+          step = job.step || "";
         } catch (err) {
           // A tunnel can drop single requests while the load goes on.
           failures += 1;
@@ -2625,7 +2627,7 @@
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
         // An older backend on Colab answers with the scene itself instead of a job.
         if (data.job_id) {
-          await waitForSceneJob(data.job_id, (s) => { btn.textContent = `Loading... ${s} s`; });
+          await waitForSceneJob(data.job_id, (s, step) => { btn.textContent = `${step || "Loading"}... ${s} s`; });
           const stateResp = await fetch("/api/state");
           data = await stateResp.json();
           if (!stateResp.ok) throw new Error(data.error || `HTTP ${stateResp.status}`);

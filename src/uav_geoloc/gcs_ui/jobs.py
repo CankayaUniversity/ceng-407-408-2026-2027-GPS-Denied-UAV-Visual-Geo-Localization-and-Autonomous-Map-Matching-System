@@ -39,6 +39,7 @@ from uav_geoloc.evaluation import (
     wilcoxon_signed_rank_test,
 )
 from uav_geoloc.gcs_ui.engine import GCSSceneEngine, QuerySample
+from uav_geoloc.gcs_ui.steps import listen_to_steps
 from uav_geoloc.perturbations import (
     apply_gaussian_blur,
     apply_motion_blur,
@@ -443,6 +444,7 @@ class SweepJobManager:
                 "job_id": job_id,
                 "status": "queued",
                 "progress": 0.0,
+                "step": "",
                 "result": None,
                 "error": None,
             }
@@ -454,12 +456,17 @@ class SweepJobManager:
                 if job is not None and job["status"] == "running":
                     job["progress"] = clamped
 
+        def _update_step(step: str) -> None:
+            with self._lock:
+                self._jobs[job_id]["step"] = step
+
         def _worker() -> None:
             with self._lock:
                 job = self._jobs[job_id]
                 job["status"] = "running"
             try:
-                result = runner(_update_progress)
+                with listen_to_steps(_update_step):
+                    result = runner(_update_progress)
             except Exception as exc:  # pragma: no cover - verified by failure-mode test
                 with self._lock:
                     job = self._jobs[job_id]
