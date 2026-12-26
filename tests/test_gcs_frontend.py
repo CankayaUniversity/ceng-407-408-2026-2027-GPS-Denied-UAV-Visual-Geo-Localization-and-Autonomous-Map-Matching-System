@@ -495,17 +495,19 @@ def test_index_html_served_by_dispatch_request() -> None:
 
 
 def test_index_html_declares_toggleable_manipulation_cards() -> None:
-    _html, parser = _parse_index()
+    html, parser = _parse_index()
     ids = set(parser.ids)
     keys = ("rotation", "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms")
-    required = {"manipulations-section", "manipulations-active-count"}
+    required = {"manipulations-section"}
     for key in keys:
         required.add(f"card-{key}")
         required.add(f"toggle-{key}")
-        required.add(f"summary-{key}")
         required.add(f"config-{key}")
     missing = sorted(required - ids)
     assert not missing, f"Missing manipulation toggle card IDs: {missing}"
+    # The switches show what is on, so there are no extra status labels.
+    assert "manip-summary" not in html
+    assert "manip-count" not in html
 
 
 def test_script_is_valid_javascript(tmp_path: Path) -> None:
