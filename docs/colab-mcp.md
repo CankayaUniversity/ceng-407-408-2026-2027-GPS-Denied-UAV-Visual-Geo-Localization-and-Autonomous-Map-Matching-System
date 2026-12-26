@@ -83,21 +83,10 @@ If you prefer a local stdio MCP server on **macOS** or **Windows WSL 2** (or if
 your MCP client does not yet support remote OAuth MCP endpoints), install
 `google-colab-cli` as an isolated user tool (do **not** add it to `pyproject.toml`):
 
-### 1. Install `google-colab-cli` with `uv`
+### 1. Install `google-colab-cli`
 
-```bash
-uv tool install google-colab-cli
-```
-
-Verify installation and sign in with your Google account:
-
-```bash
-colab auth
-colab sessions
-```
-
-On **Windows WSL 2**, if the OAuth browser window does not open automatically,
-copy the printed login URL into your Windows browser and complete sign-in there.
+Follow the [`setup-colab-cli` skill](../.claude/skills/setup-colab-cli/SKILL.md). It covers Windows, macOS and
+Linux, the sign-in and a check. AI agents can follow it too, up to the sign-in.
 
 ### 2. Wire the Local MCP Bridge
 
