@@ -438,6 +438,9 @@ def split_manifest_from_dict(raw: Any, *, source: Path) -> SplitManifest:
     return SplitManifest(dataset_name=dataset_name, version=version, regions=tuple(regions))
 
 
+_ALTITUDE_COLUMNS = ("altitude_m", "height", "rel_alt", "altitude")
+
+
 def _first_present(row: dict[str, str], candidates: tuple[str, ...]) -> str | None:
     for key in candidates:
         value = row.get(key)
@@ -503,7 +506,7 @@ def parse_uav_visloc_csv(
             seq_raw = _first_present(row, ("sequence_index", "seq_idx", "index"))
             sequence_index = int(seq_raw) if seq_raw is not None else row_num
 
-            alt_raw = _first_present(row, ("altitude_m", "height", "rel_alt", "altitude"))
+            alt_raw = _first_present(row, _ALTITUDE_COLUMNS)
             if alt_raw is None:
                 raise ValueError(f"Row {row_num} in {csv_path} is missing altitude/height")
             altitude_m = float(alt_raw)
@@ -559,6 +562,28 @@ def parse_uav_visloc_csv(
     if not frames:
         raise ValueError(f"Metadata CSV contains no frame rows: {csv_path}")
     return frames
+
+
+def mean_flight_altitude_m(csv_path: Path, frame_dir: Path) -> float | None:
+    """Return the mean recorded altitude of a flight, or ``None`` if there is none.
+
+    Only frames with an image count, or all of them if no image is there.
+
+    Unlike ``parse_uav_visloc_csv`` this also works for flights without headings.
+    """
+    if not csv_path.is_file():
+        return None
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+        rows = [
+            {k.strip(): (v or "") for k, v in row.items() if k is not None}
+            for row in csv.DictReader(handle)
+        ]
+    present = set(os.listdir(frame_dir)) if frame_dir.is_dir() else set()
+    names = ("filename", "image", "image_name")
+    rows = [row for row in rows if _first_present(row, names) in present] or rows
+    found = [_first_present(row, _ALTITUDE_COLUMNS) for row in rows]
+    values = [float(value) for value in found if value is not None]
+    return sum(values) / len(values) if values else None
 
 
 class IncompleteRegionError(FileNotFoundError):
@@ -759,6 +784,7 @@ __all__ = [
     "check_region",
     "latlon_to_utm",
     "load_split_manifest",
+    "mean_flight_altitude_m",
     "normalize_heading_deg",
     "parse_uav_visloc_csv",
     "read_rgb_image",
