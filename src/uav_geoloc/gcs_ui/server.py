@@ -15,6 +15,7 @@ from uav_geoloc.gcs_ui.backends import (
     LocalBackend,
     RemoteHTTPBackend,
 )
+from uav_geoloc.gcs_ui.connection import BackendSwitch
 from uav_geoloc.gcs_ui.engine import GCSSceneEngine
 from uav_geoloc.gcs_ui.head2head import Head2HeadService
 from uav_geoloc.gcs_ui.jobs import (
@@ -56,6 +57,7 @@ def dispatch_request(
     backend: ExecutionBackend | None = None,
     job_manager: SweepJobManager | None = None,
     head2head: Head2HeadService | None = None,
+    switch: BackendSwitch | None = None,
 ) -> tuple[int, str, bytes]:
     """Route a GCS HTTP request to ``(status_code, content_type, body_bytes)``."""
     path = raw_path.split("?", 1)[0]
@@ -81,6 +83,12 @@ def dispatch_request(
     )
 
     try:
+        if path == "/api/connection" and switch is not None:
+            # Always answered here, so a lost remote backend can still be left.
+            if verb == "GET":
+                return _json_response(switch.describe())
+            if verb == "POST":
+                return _json_response(switch.update(_parse_json_object(body)))
         if path.startswith("/api/tab3/"):
             return _dispatch_tab3(
                 verb,
@@ -128,7 +136,16 @@ def dispatch_request(
                     {"error": f"Invalid JSON payload: {exc}"}, status=HTTPStatus.BAD_REQUEST
                 )
             if path == "/api/scene/load":
-                return _json_response(active_backend.load_scene(parsed))
+                if parsed.get("async") is True and isinstance(active_backend, LocalBackend):
+                    return _json_response(
+                        _submit_scene_load(active_backend, parsed, manager),
+                        status=HTTPStatus.ACCEPTED,
+                    )
+                # A remote backend gets "async" too, and answers with a job of its own.
+                loaded = active_backend.load_scene(parsed)
+                return _json_response(
+                    loaded, status=HTTPStatus.ACCEPTED if "job_id" in loaded else HTTPStatus.OK
+                )
             if path == "/api/export-config":
                 return _json_response(export_experiment_config(parsed))
             if path in ("/api/sweep", "/api/compare") and isinstance(
@@ -187,6 +204,19 @@ def dispatch_request(
         return _json_response({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
 
+def _submit_scene_load(
+    backend: LocalBackend, params: dict[str, Any], manager: SweepJobManager
+) -> dict[str, Any]:
+    """Load a scene in the background. The finished scene is read from ``/api/state``."""
+
+    def run(_: Any) -> dict[str, Any]:
+        loaded = backend.load_scene(params)
+        # Leave out the map image: finished jobs stay in memory.
+        return {"map_name": loaded["map"]["name"], "source": loaded["source"]}
+
+    return manager.submit_custom(run)
+
+
 def _dispatch_tab3(
     verb: str,
     path: str,
@@ -237,8 +267,10 @@ class GCSHTTPServer(ThreadingHTTPServer):
         self.auth_token = validate_token(auth_token) if auth_token is not None else None
         if engine is None and backend is None:
             raise ValueError("Provide either engine or backend")
-        self.backend: ExecutionBackend = (
-            backend if backend is not None else LocalBackend(engine)  # type: ignore[arg-type]
+        # A server that is itself reached with a token must not forward to an address it is given.
+        self.switch = BackendSwitch(
+            backend if backend is not None else LocalBackend(engine),  # type: ignore[arg-type]
+            locked=auth_token is not None,
         )
         self.engine: GCSSceneEngine | None = (
             self.backend.engine if isinstance(self.backend, LocalBackend) else engine
@@ -247,6 +279,11 @@ class GCSHTTPServer(ThreadingHTTPServer):
         self.head2head = Head2HeadService()
         self.index_html = load_index_html()
         super().__init__(server_address, _GCSRequestHandler)
+        self.switch.own_port = int(self.server_address[1])
+
+    @property
+    def backend(self) -> ExecutionBackend:
+        return self.switch.active
 
 
 class _GCSRequestHandler(BaseHTTPRequestHandler):
@@ -287,11 +324,20 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             backend=self.server.backend,
             job_manager=self.server.job_manager,
             head2head=self.server.head2head,
+            switch=self.server.switch,
         )
         self._write(status, ctype, body)
 
     def do_POST(self) -> None:
         if self._refuse_unauthorized():
+            return
+        if (
+            self.path.split("?", 1)[0] == "/api/connection"
+            and self.headers.get_content_type() != "application/json"
+        ):
+            # Other websites can only send this type after a CORS check, which never succeeds here.
+            self.close_connection = True
+            self._write(*_json_response({"error": "Send application/json"}, status=415))
             return
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length > 0 else b"{}"
@@ -304,6 +350,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             backend=self.server.backend,
             job_manager=self.server.job_manager,
             head2head=self.server.head2head,
+            switch=self.server.switch,
         )
         self._sync_engine()
         self._write(status, ctype, body)
