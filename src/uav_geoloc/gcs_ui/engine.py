@@ -524,7 +524,7 @@ class GCSSceneEngine:
             xy = np.asarray(npz["xy"], dtype=np.float64)
             windows = np.asarray(npz["pixel_window"], dtype=int)
             tiles = [
-                Tile(col=int(col), row=int(row), size=int(size), x=float(x), y=float(y))
+                Tile(int(col), int(row), int(size), float(x), float(y), size * abs(transform[0]))
                 for (col, row, size), (x, y) in zip(windows, xy, strict=True)
             ]
             descriptors: dict[str, np.ndarray] = {}

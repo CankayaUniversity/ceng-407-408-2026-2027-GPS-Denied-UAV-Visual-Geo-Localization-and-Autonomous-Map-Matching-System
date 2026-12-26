@@ -18,7 +18,7 @@ from typing import Literal, Protocol, get_args
 import numpy as np
 
 from uav_geoloc.evaluation import FrameEvaluationRecord
-from uav_geoloc.tiling import Tile
+from uav_geoloc.tiling import Tile, tiles_touching_circle
 
 BaselineFamily = Literal["coarse_to_fine", "direct_heatmap", "retrieval_only", "classical"]
 ExecutionTier = Literal["local", "colab_heavy"]
@@ -135,12 +135,17 @@ class BaselineQuery:
                 raise ValueError(f"search_radius_m must be positive, got {self.search_radius_m!r}")
 
     def candidate_tiles(self) -> tuple[Tile, ...]:
-        """Return map tiles centred within the search radius (all tiles without one)."""
+        """Return map tiles that touch the search circle (all tiles without one)."""
         if self.prior_xy is None or self.search_radius_m is None:
             return self.map.tiles
-        px, py = self.prior_xy
-        radius = self.search_radius_m
-        return tuple(t for t in self.map.tiles if math.hypot(t.x - px, t.y - py) <= radius)
+        tiles = self.map.tiles
+        touching = tiles_touching_circle(
+            np.array([(t.x, t.y) for t in tiles], dtype=np.float64),
+            np.array([t.side_m for t in tiles], dtype=np.float64),
+            self.prior_xy,
+            self.search_radius_m,
+        )
+        return tuple(t for t, chosen in zip(tiles, touching, strict=True) if chosen)
 
 
 @dataclass(frozen=True)
