@@ -746,7 +746,7 @@
       </span>
       <span class="source-hint hidden" id="colab-error" role="alert"></span>
     </div>
-    <div class="source-bar">
+    <div class="source-bar" id="conn-manual">
       <div class="source-group">
         <label for="conn-url">Colab address</label>
         <input id="conn-url" type="text" autocomplete="off" spellcheck="false" placeholder="address printed by the notebook" style="width:300px;" />
@@ -758,8 +758,8 @@
       <button id="btn-conn-connect" class="btn-primary btn-compact" type="button">Connect</button>
       <button id="btn-conn-disconnect" class="btn-secondary btn-compact" type="button" disabled>Disconnect</button>
       <span class="conn-note">For a backend started with notebooks/colab_runtime.ipynb. Its last cell prints both values.</span>
-      <span class="source-hint hidden" id="conn-error" role="alert"></span>
     </div>
+    <p class="source-hint hidden" id="conn-error" role="alert" style="margin:0;"></p>
     </div>
 
     <div class="source-bar">
@@ -925,8 +925,7 @@
 
           <div class="control-group">
             <div class="group-header">
-              <span>Pipeline Stages (2 &ndash; 4)</span>
-              <span id="effective-radius-preview" style="color:var(--muted);font-family:ui-monospace,monospace;">R: full map</span>
+              <span>Configuration</span>
             </div>
             <div class="group-grid">
               <div class="field">
@@ -1803,23 +1802,6 @@
         $(`card-${key}`).classList.toggle("enabled", enabled);
         $(`config-${key}`).classList.toggle("hidden", !enabled);
       }
-      updateEffectiveRadiusPreview();
-    }
-
-    function updateEffectiveRadiusPreview() {
-      const radRaw = $("ctrl-radius").value;
-      if (!radRaw) {
-        $("effective-radius-preview").textContent = "R: full map";
-        return;
-      }
-      const baseR = Number(radRaw);
-      const commsOn = isManipEnabled("comms");
-      const frames = commsOn ? Number($("ctrl-frames-since-fix").value || 0) : 0;
-      const tx = Number($("ctrl-tx-interval").value || 1);
-      const maxSpeed = Number($("ctrl-max-speed").value || 15);
-      const expanded = baseR + frames * tx * maxSpeed;
-      $("effective-radius-preview").textContent =
-        frames > 0 ? `R_eff: ${expanded.toFixed(0)} m` : `R: ${baseR.toFixed(0)} m`;
     }
 
     function syncRotationModeUI() {
@@ -2357,6 +2339,16 @@
       $("conn-error").classList.toggle("hidden", !message);
     }
 
+    let canDisconnect = false;
+
+    // While one way to connect is in use, the other one is hidden until it is disconnected.
+    function showConnectionRows() {
+      if (colabState === null) return;  // not known yet
+      const byColab = COLAB_BUSY.includes(colabState);
+      $("conn-manual").classList.toggle("hidden", byColab);
+      $("colab-bar").classList.toggle("hidden", !byColab && canDisconnect);
+    }
+
     // Returns null on servers without this endpoint and on the static site.
     async function fetchConnection() {
       try {
@@ -2366,6 +2358,8 @@
         $("conn-url").value = conn.url || "";
         $("btn-conn-connect").disabled = !conn.switchable;
         $("btn-conn-disconnect").disabled = !conn.can_disconnect;
+        canDisconnect = conn.can_disconnect;
+        showConnectionRows();
         return conn;
       } catch (_err) {
         return null;
@@ -2428,6 +2422,7 @@
       const busy = COLAB_BUSY.includes(info.state);
       $("btn-colab-start").disabled = busy || !info.available;
       $("btn-colab-stop").disabled = !busy || info.state === "stopping";
+      showConnectionRows();
       for (const id of ["colab-gpu", "colab-drive"]) $(id).disabled = busy;
       if (busy) {
         $("btn-conn-connect").disabled = true;
@@ -3849,7 +3844,6 @@
       if (state.mode === "static") renderStaticScenario();
     });
     $("ctrl-radius").addEventListener("change", () => {
-      updateEffectiveRadiusPreview();
       if (state.mode === "static") renderStaticScenario();
     });
     $("ctrl-rotation-mode").addEventListener("change", () => {
