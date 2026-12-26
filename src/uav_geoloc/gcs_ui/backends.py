@@ -16,6 +16,7 @@ from uav_geoloc.gcs_ui.engine import (
     VALID_STAGE4_POSES,
     GCSSceneEngine,
 )
+from uav_geoloc.gcs_ui.saved_files import lost_files
 from uav_geoloc.gcs_ui.sources import DataSourceRegistry
 
 
@@ -187,6 +188,7 @@ class LocalBackend:
             "mode": "local",
             "device": self._device,
             "remote_url": None,
+            "lost_files": lost_files(),
             "capabilities": {
                 "faiss": True,
                 "vlad": True,
@@ -358,6 +360,7 @@ class RemoteHTTPBackend:
             "mode": "remote_colab",
             "device": str(remote.get("device", "cpu")),
             "remote_url": self.base_url,
+            "lost_files": list(remote.get("lost_files", [])),
             "capabilities": dict(remote.get("capabilities", {})),
         }
 

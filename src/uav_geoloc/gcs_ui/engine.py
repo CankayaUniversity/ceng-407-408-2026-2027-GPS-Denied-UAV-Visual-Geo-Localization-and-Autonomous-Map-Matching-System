@@ -24,6 +24,7 @@ from uav_geoloc.data import FlightFrame
 from uav_geoloc.datasets.swissimage import frame_map_coverage, render_georeferenced_frame
 from uav_geoloc.feature_cache import FeatureCacheKey, get_or_compute_tile_features
 from uav_geoloc.features import DinoV2Extractor, VladPCA, l2_normalize
+from uav_geoloc.gcs_ui import saved_files
 from uav_geoloc.gcs_ui.schema import (
     LocalizationPayload,
     LocalizationStatus,
@@ -346,6 +347,7 @@ class TileFeatureCache:
 
     The resulting key equals the one ``scripts/run_experiment.py`` uses for the same map, so
     features computed there (for example on Colab) are reused here.
+    ``local_dir`` holds copies on the own disk, in case ``cache_dir`` is a synced folder.
     """
 
     cache_dir: Path
@@ -355,6 +357,19 @@ class TileFeatureCache:
     tile_overlap: float
     altitude_m: float
     fov_deg: float
+    local_dir: Path | None = None
+
+    def fetch(self, name: str) -> Path:
+        """Return where to read and write a cache file, after getting an existing one."""
+        if self.local_dir is None:
+            return self.cache_dir / name
+        saved_files.fetch(name, self.cache_dir, self.local_dir)
+        return self.local_dir / name
+
+    def publish(self, name: str) -> None:
+        """Put a newly written cache file into the shared folder too."""
+        if self.local_dir is not None:
+            saved_files.publish(name, self.cache_dir, self.local_dir)
 
 
 @dataclass(frozen=True, eq=False)
@@ -424,8 +439,9 @@ def _prepare_descriptors_and_extractor(
                 seed=seed if wants_vlad and vlad_model_path is None else None,
                 vlad_model_path=str(vlad_model_path) if wants_vlad and vlad_model_path else None,
             )
-            features_file = feature_cache.cache_dir / key.filename()
-            vocabulary = features_file.with_name(f"{features_file.stem}_vlad.npz")
+            if wants_vlad:
+                vocabulary = feature_cache.fetch(f"{Path(key.filename()).stem}_vlad.npz")
+        tokens: tuple[np.ndarray, np.ndarray] | None = None
         if wants_vlad and dino.vlad is None:
             if split != "dev":
                 raise ValueError(
@@ -434,6 +450,8 @@ def _prepare_descriptors_and_extractor(
                 )
             dino.vlad = _saved_vocabulary(vocabulary)
             if dino.vlad is None:
+                report_step("Computing tile features")
+                tokens = dino.forward_all_tokens(crops, batch_size=batch_size)
                 report_step("Fitting VLAD")
                 fitted = dino.fit_vlad(
                     crops,
@@ -441,20 +459,33 @@ def _prepare_descriptors_and_extractor(
                     out_dim=_VLAD_DIM,
                     batch_size=batch_size,
                     seed=seed,
+                    patches=tokens[1],
                 )
-                if vocabulary is not None:
+                if feature_cache is not None and vocabulary is not None:
                     fitted.save(vocabulary)
+                    feature_cache.publish(vocabulary.name)
 
         def compute() -> dict[str, np.ndarray]:
+            if tokens is not None:  # the fit already ran the model on all tiles
+                parts = [
+                    dino.describe_tokens(
+                        tokens[0][i : i + batch_size], tokens[1][i : i + batch_size]
+                    )
+                    for i in range(0, len(crops), batch_size)
+                ]
+                return {name: np.concatenate([p[name] for p in parts]) for name in parts[0]}
             report_step("Computing tile features")
             return _describe_batched(dino, crops, batch_size=batch_size)
 
         if feature_cache is None or key is None:
             raw_desc = compute()
         else:
-            raw_desc, _hit, _path = get_or_compute_tile_features(
-                feature_cache.cache_dir, key, compute, metadata={"source": "gcs_ui"}
+            features_file = feature_cache.fetch(key.filename())
+            raw_desc, hit, _path = get_or_compute_tile_features(
+                features_file.parent, key, compute, metadata={"source": "gcs_ui"}
             )
+            if not hit:
+                feature_cache.publish(features_file.name)
         return (
             {k: raw_desc[k] for k in req if k in raw_desc},
             dino,

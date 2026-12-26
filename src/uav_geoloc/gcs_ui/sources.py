@@ -127,6 +127,7 @@ def _load_geotiff_scene(
             tile_overlap=tile_overlap,
             altitude_m=altitude_m,
             fov_deg=fov_deg,
+            local_dir=ctx.map_cache_dir / "features" if ctx.map_cache_dir is not None else None,
         )
     return GCSSceneEngine.from_geotiff(
         map_path,
