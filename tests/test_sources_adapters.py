@@ -39,7 +39,9 @@ FOV = 90.0  # footprint is exactly twice the altitude
 FLIGHT = [((-40.0, 30.0), 0.0, 28.0), ((10.0, -20.0), 90.0, 30.0), ((45.0, 40.0), 200.0, 32.0)]
 
 
-def _write_tiff(path: Path, image: np.ndarray, *, georeferenced: bool = False) -> None:
+def _write_tiff(
+    path: Path, image: np.ndarray, *, georeferenced: bool = False, east: float = E0
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     profile: dict[str, Any] = {
         "driver": "GTiff",
@@ -50,7 +52,7 @@ def _write_tiff(path: Path, image: np.ndarray, *, georeferenced: bool = False) -
     }
     if georeferenced:
         half = image.shape[0] / 2
-        profile.update(crs=f"EPSG:{EPSG}", transform=from_origin(E0 - half, N0 + half, 1.0, 1.0))
+        profile.update(crs=f"EPSG:{EPSG}", transform=from_origin(east - half, N0 + half, 1.0, 1.0))
     with rasterio.open(path, "w", **profile) as dst:
         dst.write(np.moveaxis(image, -1, 0))
 
@@ -84,17 +86,18 @@ def registry(tmp_path_factory: pytest.TempPathFactory) -> DataSourceRegistry:
     )
     world = make_world(MAP_PX, seed=5)
     transform = (1.0, 0.0, E0 - MAP_PX / 2, 0.0, -1.0, N0 + MAP_PX / 2)
-    for region in ("02", "09"):
+    # Region 09 lies about half a degree further east, inside its own bounds.
+    for region, east in (("02", E0), ("09", E0 + 54_000.0)):
         folder = root / "data" / "uav_visloc" / region
-        _write_tiff(folder / f"satellite{region}.tif", world, georeferenced=True)
+        _write_tiff(folder / f"satellite{region}.tif", world, georeferenced=True, east=east)
         rows = ["filename,x,y,altitude_m,heading_deg"]
         for i, ((dx, dy), heading, altitude) in enumerate(FLIGHT):
             frame = render_georeferenced_frame(
                 world, transform, E0 + dx, N0 + dy, heading, 2 * altitude, size=96
             )
             _write_tiff(folder / "drone" / f"f{i}.tif", frame)
-            rows.append(f"f{i}.tif,{E0 + dx},{N0 + dy},{altitude},{heading}")
-        rows.append(f"not_synced.tif,{E0},{N0},500,0")
+            rows.append(f"f{i}.tif,{east + dx},{N0 + dy},{altitude},{heading}")
+        rows.append(f"not_synced.tif,{east},{N0},500,0")
         (folder / f"{region}.csv").write_text("\n".join(rows), encoding="utf-8")
     _write_tiff(root / "data" / "swissimage" / "dev" / "ortho.tif", world, georeferenced=True)
     return DataSourceRegistry(
@@ -370,7 +373,9 @@ def test_regions_are_listed_with_their_problems(region_list: DataSourceRegistry)
     assert listed["04"]["photo_problem"]
 
     csv_path = region_list.context.data_dir / "uav_visloc" / "01" / "01.csv"
-    csv_path.write_text(f"filename,x,y,altitude_m,heading_deg\nf0.tif,{E0},{N0},30,5", "utf-8")
+    # Region 01 has bounds of its own, and a flight outside them is refused.
+    x, y, _ = latlon_to_utm(28.24, 112.55, epsg=EPSG)
+    csv_path.write_text(f"filename,x,y,altitude_m,heading_deg\nf0.tif,{x},{y},30,5", "utf-8")
     again = {r["id"]: r for r in region_list.get_source_info("uav_visloc")["regions"]}
     assert again["01"]["photo_problem"] is None
 

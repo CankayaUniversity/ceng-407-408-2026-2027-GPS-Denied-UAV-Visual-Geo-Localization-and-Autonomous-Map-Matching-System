@@ -253,6 +253,39 @@ def test_versioned_uav_visloc_manifest_is_valid_and_disjoint() -> None:
     assert set(summary["splits"]) == {"dev", "val"}
 
 
+def test_uav_visloc_manifest_matches_the_published_map_corners() -> None:
+    """Regression: the bounds were of other places, which hid that 08 and 09 overlap."""
+    repo_root = Path(__file__).resolve().parents[1]
+    manifest = load_split_manifest(repo_root / "configs" / "uav_visloc_splits.yaml")
+    # west, south, east, north from the dataset's satellite_coordinates_range.csv, and the UTM zone.
+    expected = {
+        "01": (115.970635, 29.702283, 115.996851, 29.774065, 32650),
+        "02": (116.033769, 29.725402, 116.064566, 29.817376, 32650),
+        "03": (119.805926, 32.29029, 119.900052, 32.355491, 32650),
+        "04": (119.90598, 32.151018, 119.954509, 32.254036, 32650),
+        "05": (102.340055, 24.650422, 102.365252, 24.666899, 32648),
+        "06": (109.63516, 32.346944, 109.656837, 32.373177, 32649),
+        "08": (120.136489, 30.903521, 120.252951, 30.947227, 32651),
+        "09": (120.030076, 30.910733, 120.149648, 30.999512, 32651),
+        "10": (115.776356, 40.341475, 115.794041, 40.355093, 32650),
+        "11": (101.013109, 38.807825, 101.092483, 38.852301, 32647),
+    }
+    assert {
+        r.region_id: (
+            r.bounds.west,
+            r.bounds.south,
+            r.bounds.east,
+            r.bounds.north,
+            r.resolved_epsg,
+        )
+        for r in manifest.regions
+    } == expected
+    splits = {r.region_id: r.split for r in manifest.regions}
+    assert splits["08"] == splits["09"] == "val"
+    # Regions seen during development must never become test regions.
+    assert {i for i, split in splits.items() if split == "test"} <= {"09", "10", "11"}
+
+
 def test_test_split_guard_blocks_default_access(tmp_path: Path) -> None:
     data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
     dataset = UAVVisLocDataset(data_dir=data_dir, manifest=manifest)
@@ -301,7 +334,7 @@ def test_uav_visloc_loader_yields_sequential_utm_frames(tmp_path: Path) -> None:
 
 
 def test_canonical_utm_csv_and_sequential_order_enforcement(tmp_path: Path) -> None:
-    region = _make_region("02", "dev", GeoBounds(119.90, 32.44, 119.95, 32.49), epsg=32650)
+    region = _make_region("02", "dev", GeoBounds(113.80, 32.38, 113.82, 32.42), epsg=32650)
     for i in range(2):
         _write_rgb_tiff(
             tmp_path / region.flight_dir / f"f{i}.tif",
@@ -391,6 +424,39 @@ def test_uav_visloc_adapter_integration_and_test_guard(tmp_path: Path) -> None:
     test_cfg = DatasetConfig(name="uav_visloc", split="test", map_path=str(manifest_file))
     with pytest.raises(TestSplitAccessError, match="allow_test=True"):
         load_dataset(test_cfg, data_dir=data_dir, seed=0)
+
+
+@pytest.mark.parametrize("epsg", [32649, 32650])
+def test_frames_use_the_utm_zone_of_the_map(tmp_path: Path, epsg: int) -> None:
+    """Regression: with another zone in the manifest, the truth was over 500 km off the map."""
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    regions = tuple(replace(r, epsg=epsg) if r.region_id == "01" else r for r in manifest.regions)
+    path = _write_manifest(tmp_path / "manifest.yaml", replace(manifest, regions=regions))
+    cfg = DatasetConfig(name="uav_visloc", split="dev", map_path=str(path))
+    scene = load_dataset(cfg, data_dir=data_dir, seed=0)
+    (ablation,) = load_uav_visloc_ablation_scenes(
+        AblationDatasetConfig(name="uav_visloc", manifest_path=str(path), eval_splits=("dev",)),
+        data_dir,
+        tmp_path,
+    )["dev"]
+    assert scene.epsg == 32649
+    for i in range(3):
+        x, y, _ = latlon_to_utm(28.24 + i * 0.0001, 113.0 + i * 0.0001, epsg=32649)
+        for query in (scene.queries[i], ablation.queries[i]):
+            assert (query.x, query.y) == pytest.approx((x, y), abs=0.01)
+
+
+def test_flight_outside_its_region_is_refused(tmp_path: Path) -> None:
+    """Regression: the manifest described other places, and nothing noticed."""
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    region = manifest.regions[0]
+    dataset = UAVVisLocDataset(data_dir=data_dir, manifest=manifest)
+    moved = replace(region, bounds=GeoBounds(west=115.97, south=29.70, east=116.0, north=29.78))
+    with pytest.raises(ValueError, match=r"Only 0 of 3 frames of region 01 lie inside"):
+        dataset.load_flight(moved)
+    # A few frames past the edge of the map are normal: region 06 has some.
+    edge = replace(region, bounds=GeoBounds(west=112.98, south=28.22, east=113.02, north=28.24015))
+    assert len(dataset.load_flight(edge).frames) == 3
 
 
 # ---------- incomplete regions ----------
