@@ -8,6 +8,7 @@ If your tool doesn't load skills automatically, open the file and follow it.
 
 | Task | Skill |
 |---|---|
+| Set up the project on a new computer (packages, `.env`, first test run) | `.claude/skills/setup-dev-env/SKILL.md` |
 | Create an issue (title, labels, acceptance criteria, tasks, sub-issues) | `.claude/skills/create-issue/SKILL.md` |
 | Start work on an issue (blockers, `/claim`, branch, plan) | `.claude/skills/start-issue/SKILL.md` |
 | Verify locally and open a PR | `.claude/skills/open-pr/SKILL.md` |
