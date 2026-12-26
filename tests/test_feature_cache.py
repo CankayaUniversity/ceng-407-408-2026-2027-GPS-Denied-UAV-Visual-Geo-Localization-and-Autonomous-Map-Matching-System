@@ -202,7 +202,14 @@ def test_feature_cache_key_unused_optional_fields_keep_old_digest() -> None:
         descriptors=("cls", "gem"),
     )
     payload = key.canonical_payload()
-    for name in ("map_size", "resolution_m", "seed", "vlad_model_path"):
+    for name in (
+        "map_size",
+        "resolution_m",
+        "seed",
+        "vlad_model_path",
+        "region_id",
+        "tile_size_px",
+    ):
         assert name not in payload
 
 

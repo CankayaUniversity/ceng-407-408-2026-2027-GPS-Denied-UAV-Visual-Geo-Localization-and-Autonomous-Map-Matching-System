@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import warnings
 from dataclasses import replace
 from pathlib import Path
@@ -10,7 +11,13 @@ import yaml
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.transform import from_origin
 
-from uav_geoloc.config import DatasetConfig, load_experiment_config
+from uav_geoloc.config import (
+    ConditionConfig,
+    DatasetConfig,
+    ExperimentConfig,
+    RetrievalConfig,
+    load_experiment_config,
+)
 from uav_geoloc.data import (
     CameraMetadata,
     FlightFrame,
@@ -554,3 +561,44 @@ def test_region_and_frame_stride_can_be_chosen(tmp_path: Path) -> None:
     for region_id in others:
         with pytest.raises(ValueError, match="is not in split 'dev'"):
             load_dataset(replace(cfg, region_id=region_id), data_dir=data_dir, seed=0)
+
+
+def test_feature_cache_is_not_shared_between_regions_or_tile_sizes(tmp_path: Path) -> None:
+    """Regression: equal tile counts must not make two different sets of tiles look the same."""
+    source = Path(__file__).resolve().parents[1] / "scripts" / "run_experiment.py"
+    spec = importlib.util.spec_from_file_location("run_experiment", source)
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    first, second = manifest.regions[0], replace(manifest.regions[1], split="dev")
+    path = _write_manifest(tmp_path / "manifest.yaml", replace(manifest, regions=(first, second)))
+
+    def mean_colour(images: list[np.ndarray]) -> dict[str, np.ndarray]:
+        means = np.array([img.mean(axis=(0, 1)) for img in images], dtype=np.float32)
+        return {"gem": means / np.linalg.norm(means, axis=1, keepdims=True)}
+
+    def run(name: str, region_id: str, num_frames: int) -> tuple[bool, int]:
+        cfg = ExperimentConfig(
+            name=name,
+            seed=0,
+            dataset=DatasetConfig(
+                name="uav_visloc", map_path=str(path), region_id=region_id, num_frames=num_frames
+            ),
+            retrieval=RetrievalConfig(descriptors=("gem",)),
+            conditions=(ConditionConfig(name="ideal"),),
+        )
+        result = script.run_experiment(
+            cfg, data_dir, tmp_path / "out", mean_colour, name, tmp_path / "cache"
+        )
+        payload = json.loads(result.read_text(encoding="utf-8"))
+        return payload["feature_cache"]["hit"], payload["metrics"][0]["num_tiles"]
+
+    hit, num_tiles = run("first", first.region_id, 1)
+    assert not hit
+    assert run("again", first.region_id, 1) == (True, num_tiles)
+    assert run("other_region", second.region_id, 1) == (False, num_tiles)
+    # Frame 2 is taken from higher up, so the mean footprint and with it the tiles are larger.
+    assert run("other_tile_size", first.region_id, 2) == (False, num_tiles)
