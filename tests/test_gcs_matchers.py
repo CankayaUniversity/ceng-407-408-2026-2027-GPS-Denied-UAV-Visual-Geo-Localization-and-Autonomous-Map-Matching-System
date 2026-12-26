@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections.abc import Iterator
@@ -9,8 +10,16 @@ from typing import Any
 
 import pytest
 
-from uav_geoloc.gcs_ui import GCSSceneEngine, make_offline_stub_extractor
+from uav_geoloc.gcs_ui import (
+    GCSSceneEngine,
+    LocalBackend,
+    RemoteHTTPBackend,
+    dispatch_request,
+    load_index_html,
+    make_offline_stub_extractor,
+)
 from uav_geoloc.gcs_ui import engine as engine_module
+from uav_geoloc.gcs_ui.jobs import SweepJobManager
 
 LOADED: list[str] = []
 
@@ -84,3 +93,50 @@ def test_failed_load_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
             _localize(engine)
     _localize(engine)
     assert LOADED == ["local", "dense"]
+
+
+def _post(backend: Any, manager: SweepJobManager) -> tuple[int, Any]:
+    status, _, body = dispatch_request(
+        None, "POST", "/api/models/load", body=b"{}", backend=backend, job_manager=manager
+    )
+    return status, json.loads(body)
+
+
+def test_all_models_can_be_loaded_before_the_first_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    class NoLoFTR:
+        def __init__(self) -> None:
+            raise ImportError("no kornia")
+
+    monkeypatch.setattr(engine_module, "LoFTRMatcher", NoLoFTR)
+    engine, manager = _engine(0), SweepJobManager()
+    status, job = _post(LocalBackend(engine), manager)
+    assert status == 202
+    done = manager.wait(job["job_id"], timeout=30)
+    assert done is not None
+    assert done["result"]["models"] == {
+        "superpoint_lightglue": None,
+        "loftr": "ImportError: no kornia",  # does not stop the others
+        "roma": None,
+    }
+    _localize(engine)
+    assert LOADED == ["local", "dense"]
+
+
+def test_colab_loads_its_own_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[Any] = []
+
+    def forward(self: Any, method: str, path: str, payload: Any) -> dict[str, Any]:
+        sent.append((method, path))
+        return {"job_id": "abc", "status": "queued"}
+
+    monkeypatch.setattr(RemoteHTTPBackend, "forward", forward)
+    remote = RemoteHTTPBackend("https://example.com", token="t")
+    assert _post(remote, SweepJobManager()) == (202, {"job_id": "abc", "status": "queued"})
+    assert sent == [("POST", "/api/models/load")]
+    assert LOADED == []
+
+
+def test_page_has_the_load_button() -> None:
+    html = load_index_html().decode("utf-8")
+    assert 'id="btn-load-models"' in html
+    assert 'id="models-status"' in html
