@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
+import types
 from collections.abc import Iterator
 from typing import Any
 
@@ -20,6 +22,7 @@ from uav_geoloc.gcs_ui import (
 )
 from uav_geoloc.gcs_ui import engine as engine_module
 from uav_geoloc.gcs_ui.jobs import SweepJobManager
+from uav_geoloc.matching import LoFTRMatcher, SuperPointLightGlueMatcher
 
 LOADED: list[str] = []
 
@@ -140,3 +143,37 @@ def test_page_has_the_load_button() -> None:
     html = load_index_html().decode("utf-8")
     assert 'id="btn-load-models"' in html
     assert 'id="models-status"' in html
+
+
+def test_preloading_loads_the_weights_and_not_only_the_wrappers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: LightGlue and LoFTR were reported as ready before anything was loaded."""
+    weights: list[str] = []
+
+    class Net:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            weights.append(type(self).__name__)
+
+        def eval(self) -> Any:
+            return self
+
+        def to(self, device: str) -> Any:
+            return self
+
+    package = types.ModuleType("lightglue")
+    for name in ("SuperPoint", "LightGlue"):
+        setattr(package, name, type(name, (Net,), {}))
+    monkeypatch.setitem(sys.modules, "lightglue", package)
+    monkeypatch.setitem(sys.modules, "kornia", None)  # not installed
+    monkeypatch.setattr(engine_module, "SuperPointLightGlueMatcher", SuperPointLightGlueMatcher)
+    monkeypatch.setattr(engine_module, "LoFTRMatcher", LoFTRMatcher)
+    monkeypatch.setattr(engine_module, "_MATCHERS", {})
+
+    errors = engine_module.load_all_matchers()
+    assert weights == ["SuperPoint", "LightGlue"]
+    assert errors["superpoint_lightglue"] is None
+    assert "kornia" in str(errors["loftr"])
+    assert errors["roma"] is None
+    engine_module.load_all_matchers()
+    assert weights == ["SuperPoint", "LightGlue"]

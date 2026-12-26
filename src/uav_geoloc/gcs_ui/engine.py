@@ -81,7 +81,11 @@ _MATCHERS_LOCK = threading.Lock()
 def _shared_matcher(load: Callable[[], Any]) -> Any:
     with _MATCHERS_LOCK:
         if load not in _MATCHERS:
-            _MATCHERS[load] = load()
+            matcher = load()
+            # Some matchers only load their weights when asked to, or at the first match.
+            if hasattr(matcher, "load"):
+                matcher.load()
+            _MATCHERS[load] = matcher
         return _MATCHERS[load]
 
 

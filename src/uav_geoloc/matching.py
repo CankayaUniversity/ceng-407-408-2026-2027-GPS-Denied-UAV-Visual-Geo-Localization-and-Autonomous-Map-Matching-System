@@ -337,6 +337,10 @@ class SuperPointLightGlueMatcher:
             )
         return self._device
 
+    def load(self) -> None:
+        """Load the weights now instead of at the first ``match()`` call."""
+        self._ensure_models()
+
     def _ensure_models(self) -> tuple[Any, Any]:
         if self._extractor is not None and self._matcher is not None:
             return self._extractor, self._matcher
@@ -439,6 +443,10 @@ class LoFTRMatcher:
                 "cuda" if torch.cuda.is_available() else "cpu"
             )
         return self._device
+
+    def load(self) -> None:
+        """Load the weights now instead of at the first ``match()`` call."""
+        self._ensure_model()
 
     def _ensure_model(self) -> Any:
         if self._model is not None:
