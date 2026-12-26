@@ -13,7 +13,7 @@ import yaml
 
 from uav_geoloc.baselines import default_registry
 from uav_geoloc.config import load_experiment_config
-from uav_geoloc.evaluation import FrameEvaluationRecord
+from uav_geoloc.evaluation import FrameEvaluationRecord, wilson_confidence_interval
 from uav_geoloc.group_a import (
     GroupARun,
     analyse_group_a,
@@ -284,3 +284,26 @@ def test_sensitivity_predictors() -> None:
     assert not any(n.startswith("terrain") for n in names)
     assert any("terrain left out" in n for n in notes)
     assert x.shape == (2, 3)
+
+
+def test_strata_count_each_frame_once(tmp_path: Path) -> None:
+    """Regression: strata pooled all conditions, so 10 frames in 2 conditions counted as 20."""
+    names = ("full_map", "r100")
+    cfg = load_group_a_config(
+        _config(
+            tmp_path,
+            conditions=[{"name": names[0]}, {"name": names[1], "search_radius_m": 100.0}],
+        )
+    )
+    for run in ("a", "b"):
+        records = [
+            _record(k, 1.0 if k < 8 else 90.0, condition=name) for name in names for k in range(10)
+        ]
+        _write_results(tmp_path, run, records)
+    result = analyse_group_a(cfg, tmp_path)
+    expected = wilson_confidence_interval(8, 10)
+    for name in names:
+        entry = result["variants"]["a"]["conditions"][name]
+        for stratum in (entry["terrain"]["urban"], entry["altitude"]["[0, 100)"]):
+            assert stratum["frames"] == 10
+            assert stratum["wilson_95"]["25"] == pytest.approx([expected.lower, expected.upper])
