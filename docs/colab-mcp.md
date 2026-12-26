@@ -157,7 +157,7 @@ normalized to `uav_visloc/01/`, and anything unrecognized is skipped and listed.
 **Check that UAV-VisLoc is complete.** Uploads of thousands of images often stop halfway:
 
 ```bash
-python scripts/check_dataset.py            # frames and maps missing per dev and val region
+python scripts/check_dataset.py            # files and metadata per dev and val region
 ```
 
 Batch runs refuse a region with missing frames. To use a partial flight on purpose, set
