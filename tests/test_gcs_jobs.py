@@ -187,12 +187,26 @@ def test_page_shows_the_rates_and_curve_of_a_sweep(tmp_path: Path) -> None:
         {**point, "coverage": 0.0, "selective_accuracy": None},
     ]
 
-    names = ("escHtml", "fmtPct", "rateWithCi", "curvePoints", "renderSweepResults")
+    result["accuracy_curves"] = [
+        {"limit_m": 25.0, "is_tile_limit": False, "curve": result["coverage_accuracy_curve"]}
+    ]
+
+    names = (
+        "escHtml",
+        "fmtPct",
+        "rateWithCi",
+        "curvePoints",
+        "sweepCurves",
+        "curveCaption",
+        "renderSweepCurve",
+        "renderSweepResults",
+    )
     script = tmp_path / "sweep.js"
     script.write_text(
         "const state = {}; const elements = {}; const rows = []; let curve = null;\n"
         "const $ = (id) => (elements[id] ??= { appendChild: (row) => rows.push(row.innerHTML) });\n"
         "const document = { createElement: () => ({}) };\n"
+        "function updateCurveLimits() {}\n"
         "function renderCoverageCurve(points) { curve = curvePoints(points); }\n"
         + "\n".join(_page_function(name) for name in names)
         + f"\nrenderSweepResults({json.dumps(result)});\n"

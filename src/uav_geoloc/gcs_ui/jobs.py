@@ -183,6 +183,10 @@ def _sweep_samples(
     return samples
 
 
+# Distances for which a sweep result has a coverage-accuracy curve, besides the tile limit.
+_CURVE_LIMITS_M: tuple[float, ...] = (10.0, 25.0, 50.0, 100.0)
+
+
 def _run_sweep_evaluation(
     engine: GCSSceneEngine,
     *,
@@ -402,6 +406,22 @@ def _run_sweep_evaluation(
     overall_curve = compute_coverage_accuracy_curve(
         all_records, success_threshold_m=curve_threshold_m
     )
+    # The sweep answers with tile centres, so the nearest centre bounds what it can reach.
+    centres = np.array([(t.x, t.y) for t in engine.tiles], dtype=np.float64)
+    nearest_m = np.array([np.hypot(*(centres - xy).T).min() for xy in truth_xy])
+    tile_limit = float(hit_radius_m)
+    limits = {t for t in (*_CURVE_LIMITS_M, curve_threshold_m) if not math.isclose(t, tile_limit)}
+    accuracy_curves = [
+        {
+            "limit_m": limit,
+            "is_tile_limit": limit == tile_limit,
+            "best_possible": float(np.mean(nearest_m <= limit)),
+            "curve": _serialize_curve(
+                compute_coverage_accuracy_curve(all_records, success_threshold_m=limit)
+            ),
+        }
+        for limit in sorted({*limits, tile_limit})
+    ]
     overall_serialized = _serialize_metrics(overall_metrics)
     mean_r1 = float(np.mean(agg_r1))
     mean_r5 = float(np.mean(agg_r5))
@@ -424,6 +444,7 @@ def _run_sweep_evaluation(
         "median_position_error_m": overall_serialized["median_position_error_m"],
         "mean_position_error_m": overall_serialized["mean_position_error_m"],
         "coverage_accuracy_curve": _serialize_curve(overall_curve),
+        "accuracy_curves": accuracy_curves,
         "metrics": rows,
     }
 

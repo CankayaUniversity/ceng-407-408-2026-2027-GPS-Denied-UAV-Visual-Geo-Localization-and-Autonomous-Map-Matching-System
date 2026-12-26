@@ -396,3 +396,27 @@ def test_region_id_needs_no_leading_zero(region_list: DataSourceRegistry, region
 def test_unknown_region_names_the_choices(region_list: DataSourceRegistry) -> None:
     with pytest.raises(ValueError, match=r"'9' not found in split 'dev'.*01, 02, 03, 04"):
         region_list.load_scene("uav_visloc", params={**REAL, "region_id": "9"})
+
+
+def test_sweep_has_a_curve_for_each_limit(registry: DataSourceRegistry) -> None:
+    scene = registry.load_scene("uav_visloc", params=REAL)
+    manager = SweepJobManager()
+    job = manager.submit_sweep(
+        scene, num_frames=10, conditions=["ideal"], descriptors=["gem"], curve_threshold_m=12.0
+    )
+    done = manager.wait(job["job_id"], timeout=60)
+    assert done is not None
+    result = done["result"]
+    curves = {round(c["limit_m"], 6): c for c in result["accuracy_curves"]}
+    # 30 m is half the 60 m footprint: a tile centre that near counts as a hit for R@1.
+    assert list(curves) == [10.0, 12.0, 25.0, 30.0, 50.0, 100.0]
+    assert [m for m, c in curves.items() if c["is_tile_limit"]] == [30.0]
+    assert curves[12.0]["curve"] == result["coverage_accuracy_curve"]
+    # Tile centres are 30 m apart and start 30 m from the map's corner at (-200, 200): x at -50,
+    # -20, 10, 40 m and y at 50, 20, -10 m. The photos at (-40, 30), (10, -20) and (45, 40) m are
+    # 14.1, 10.0 and 11.2 m away from the nearest centre.
+    assert curves[12.0]["best_possible"] == pytest.approx(2 / 3)
+    assert curves[25.0]["best_possible"] == 1.0
+    everything = max(curves[30.0]["curve"], key=lambda p: p["coverage"])
+    assert everything["coverage"] == 1.0
+    assert everything["selective_accuracy"] == pytest.approx(result["r_at_1"])

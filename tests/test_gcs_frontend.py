@@ -756,3 +756,38 @@ def test_mode_badge_is_only_shown_for_special_modes(tmp_path: Path) -> None:
       console.log(JSON.stringify(shown));
     """
     assert run_page_functions(tmp_path, ("showMode",), body) == [False, "Colab session lost"]
+
+
+def test_sweep_curve_names_its_limit_and_the_best_possible_share(tmp_path: Path) -> None:
+    body = """
+      const result = { hit_radius_m: 304.1, coverage_accuracy_curve: ["old"], accuracy_curves: [
+        { limit_m: 25, is_tile_limit: false, best_possible: 0.021, curve: ["a"] },
+        { limit_m: 304.1, is_tile_limit: true, best_possible: 1, curve: ["b"] },
+      ] };
+      console.log(JSON.stringify([
+        sweepCurves(result).map((c) => [c.label, c.curve]),
+        sweepCurves({ coverage_accuracy_curve: ["old"] }).map((c) => [c.label, c.curve]),
+        sweepCurves(result).map(curveCaption),
+        curveCaption(sweepCurves({ coverage_accuracy_curve: ["old"] })[0]),
+        curveCaption(sweepCurves({})[0]),
+      ]));
+    """
+    shown, older, captions, older_caption, empty = run_page_functions(
+        tmp_path, ("sweepCurves", "curveCaption"), body
+    )
+    assert shown == [["25 m", ["a"]], ["304 m (right tile)", ["b"]]]
+    assert older == [["25 m", ["old"]]]
+    assert "within 25 m" in captions[0]
+    assert "centre of the best tile" in captions[0]
+    assert "at most 2.1%" in captions[0]
+    assert "R@1" in captions[1]
+    assert "within 25 m" in older_caption
+    assert "at most" not in older_caption
+    assert empty == ""
+
+
+def test_sweep_tab_has_no_technical_texts() -> None:
+    html = page_html()
+    for text in ("Triggers POST", "Inline SVG", "sweep-job-id", "coverage-caption"):
+        assert text not in html
+    assert "Run the sweep for first results." in html
