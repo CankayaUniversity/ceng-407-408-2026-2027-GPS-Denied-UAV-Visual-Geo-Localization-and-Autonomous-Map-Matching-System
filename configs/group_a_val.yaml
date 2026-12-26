@@ -13,10 +13,9 @@ dataset:
   tile_overlap: 0.5
   num_frames: 0  # all frames that the stride leaves
 
-# Region 08 has about 34 times as many frames as region 07.
 regions:
-  "07": {frame_stride: 1}
   "08": {frame_stride: 5}
+  "09": {frame_stride: 5}
 
 # Every variant differs from the reference in one factor.
 reference: gem

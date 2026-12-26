@@ -363,7 +363,7 @@ python scripts/colab_run.py --script run_baseline --run-name wildnav_bern \
 `configs/group_a_val.yaml` lists the variants, regions, conditions and statistics of issue #55:
 
 ```bash
-python scripts/check_dataset.py                                   # regions 07 and 08 must be complete
+python scripts/check_dataset.py                                   # regions 08 and 09 must be complete
 python scripts/run_retrieval_ablation.py \
   --config configs/uav_visloc_retrieval_val.yaml --run-name uav_visloc_retrieval  # fits VLAD on dev
 python scripts/run_group_a.py --config configs/group_a_val.yaml --dry-run
@@ -376,8 +376,8 @@ python scripts/colab_run.py --script run_group_a --config configs/group_a_val.ya
   ones. The analysis is written to `analysis.json` and `analysis.md`.
 - Use one GPU type for all variants, otherwise their times per frame cannot be compared (H1).
 - `configs/group_a_swissimage_dev.yaml` is a small trial that needs no UAV-VisLoc data.
-- Regions 07 and 08 are only two flights. Intervals and tests that rely on differences between flights
-  are weak with so few, and terrain cannot be separated from the flight.
+- Regions 08 and 09 are only two flights in one area. Intervals and tests that rely on differences
+  between flights are weak with so few, and terrain cannot be separated from the flight.
 
 ### 5. Baseline Worker for the Comparison Tab
 

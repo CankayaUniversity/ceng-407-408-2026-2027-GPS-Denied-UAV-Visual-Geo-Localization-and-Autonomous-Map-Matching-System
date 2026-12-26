@@ -97,7 +97,7 @@ def _write_results(
 def test_validation_config_covers_the_issue(tmp_path: Path) -> None:
     cfg = load_group_a_config(CONFIGS / "group_a_val.yaml")
     assert cfg.raw["dataset"]["split"] == "val"
-    assert set(cfg.regions) == {"07", "08"}
+    assert set(cfg.regions) == {"08", "09"}
     assert set(cfg.variants) == {"gem", "cls", "vlad", "loftr", "dense_all", "wildnav"}
     assert {c.get("heading_error_deg", 0) for c in cfg.raw["conditions"]} == {0, 10, 30}
     assert {c.get("search_radius_m") for c in cfg.raw["conditions"]} == {100, 250, 500, None}
@@ -119,14 +119,14 @@ def test_validation_config_covers_the_issue(tmp_path: Path) -> None:
     for run in cfg.runs():
         single = load_experiment_config(write_run_config(cfg, run, tmp_path, tmp_path / "out"))
         assert single.dataset.region_id == run.region
-        assert single.dataset.frame_stride == {"07": 1, "08": 5}[str(run.region)]
+        assert single.dataset.frame_stride == 5
         if run.variant != "wildnav":  # models load on first use, so this only checks the options
             raw = yaml.safe_load((tmp_path / "out/configs" / f"{run.folder}.yaml").read_text())
             adapter = default_registry().create("ours_cascaded", **raw["baseline"]["options"])
             assert adapter.spec.id == (
                 "ours_dense_all" if run.variant == "dense_all" else "ours_cascaded"
             )
-    vlad = yaml.safe_load((tmp_path / "out/configs/vlad_07.yaml").read_text(encoding="utf-8"))
+    vlad = yaml.safe_load((tmp_path / "out/configs/vlad_08.yaml").read_text(encoding="utf-8"))
     assert vlad["baseline"]["options"]["extractor"]["vlad"] == (
         f"{tmp_path.as_posix()}/uav_visloc_retrieval/vlad_pca_256.npz"
     )
