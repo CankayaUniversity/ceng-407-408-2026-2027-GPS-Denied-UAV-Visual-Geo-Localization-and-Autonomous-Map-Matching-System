@@ -1213,7 +1213,7 @@ class GCSSceneEngine:
                 est_heading = telemetry_heading
                 est_altitude_m = true_altitude_m
             horizontal_error_m = float(math.hypot(predicted_xy[0] - east, predicted_xy[1] - north))
-            # Stage 5 preview radius (will be replaced by validation-calibrated 90% curve).
+            # Placeholder without a coverage guarantee: ``error_radius_calibrated`` stays False.
             error_radius_m = float(self.footprint_m * (0.35 + 0.65 * (1.0 - confidence)))
 
         stage5_summary: dict[str, Any] = {
