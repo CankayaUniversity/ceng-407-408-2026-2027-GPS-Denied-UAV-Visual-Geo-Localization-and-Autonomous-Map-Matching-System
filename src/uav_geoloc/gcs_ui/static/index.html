@@ -1958,7 +1958,8 @@
       const w = state.map.width;
       const h = state.map.height;
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      const strokeBase = Math.max(2, Math.round(Math.max(w, h) / 400));
+      // The map always fills the panel's width, so sizes based on it look the same on every map.
+      const strokeBase = w / 400;
 
       // In static mode, show all clickable sample UAV pins faintly
       if (state.mode === "static" && state.staticBundle) {
@@ -2007,7 +2008,7 @@
           x: tile.col + strokeBase * 2,
           y: tile.row + strokeBase * 6,
           fill: isTop1 ? "#7dd3fc" : "#cbd5e1",
-          "font-size": Math.max(11, Math.round(strokeBase * 5)),
+          "font-size": strokeBase * 5,
           "font-family": "ui-monospace, monospace",
           "font-weight": "700",
         });
@@ -2066,7 +2067,7 @@
             "stroke-width": strokeBase * 0.9,
           }));
         }
-        const arrowLen = Math.max(24, Math.round(Math.max(w, h) / 28));
+        const arrowLen = w / 28;
         if (res.ground_truth_heading_deg !== null && res.ground_truth_heading_deg !== undefined) {
           const x2 = gt.col + Math.sin(hdgRad) * arrowLen;
           const y2 = gt.row - Math.cos(hdgRad) * arrowLen;
@@ -2086,7 +2087,7 @@
         const pred = utmToPixel(res.predicted_xy[0], res.predicted_xy[1]);
         if (res.heading_deg !== null && res.heading_deg !== undefined) {
           const pRad = (res.heading_deg * Math.PI) / 180;
-          const arrowLen = Math.max(20, Math.round(Math.max(w, h) / 34));
+          const arrowLen = w / 34;
           svg.appendChild(svgEl("line", {
             x1: pred.col, y1: pred.row,
             x2: pred.col + Math.sin(pRad) * arrowLen,
@@ -3359,14 +3360,14 @@
       if (!h2h.result || !state.map) return;
       const { width, height } = state.map;
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-      const base = Math.max(2, Math.round(Math.max(width, height) / 400));
+      const base = width / 400;
       const query = h2h.result.query_meta;
       const gt = utmToPixel(query.ground_truth_xy[0], query.ground_truth_xy[1]);
 
       const drawPose = (p, heading, color) => {
         if (heading !== null && heading !== undefined) {
           const rad = (heading * Math.PI) / 180;
-          const length = Math.max(24, Math.max(width, height) / 28);
+          const length = width / 28;
           svg.appendChild(svgEl("line", {
             x1: p.col, y1: p.row,
             x2: p.col + Math.sin(rad) * length, y2: p.row - Math.cos(rad) * length,

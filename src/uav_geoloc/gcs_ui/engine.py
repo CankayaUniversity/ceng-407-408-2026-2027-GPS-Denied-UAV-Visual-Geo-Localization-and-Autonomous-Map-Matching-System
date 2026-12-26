@@ -29,6 +29,7 @@ from uav_geoloc.gcs_ui.schema import (
     PerturbationStepPayload,
     TileCandidatePayload,
     encode_png_data_url,
+    shrink_map,
 )
 from uav_geoloc.maps import load_utm_map
 from uav_geoloc.matching import (
@@ -436,7 +437,7 @@ class GCSSceneEngine:
         model_name: str,
         extractor: ExtractorFn,
         artifacts_dir: Path | None = None,
-        map_preview_max_side: int = 1000,
+        map_preview_max_width: int = 1000,
         split: str = "dev",
         source_id: str = "synthetic",
         retriever: TileRetriever | None = None,
@@ -495,7 +496,9 @@ class GCSSceneEngine:
             num_tiles=len(tiles),
             descriptors=tuple(self.tile_descriptors.keys()),
             model_name=model_name,
-            image_data_url=encode_png_data_url(self.map_image, max_side=map_preview_max_side),
+            image_data_url=encode_png_data_url(
+                shrink_map(self.map_image, max_width=map_preview_max_width)
+            ),
         )
 
     @classmethod

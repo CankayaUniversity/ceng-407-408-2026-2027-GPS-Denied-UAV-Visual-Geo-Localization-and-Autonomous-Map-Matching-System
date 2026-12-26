@@ -55,6 +55,23 @@ def encode_png_data_url(image: np.ndarray, *, max_side: int | None = None) -> st
     return f"data:image/png;base64,{b64}"
 
 
+def shrink_map(image: np.ndarray, *, max_width: int = 1000, max_height: int = 4000) -> np.ndarray:
+    """Return a small copy of a map. The page always shows it at the full width of the panel.
+
+    Up to 3x3 evenly spread pixels are averaged per output pixel, so huge maps stay fast.
+    """
+    height, width = image.shape[:2]
+    scale = min(1.0, max_width / width, max_height / height)
+    if scale == 1.0:
+        return image
+    new_h, new_w = max(1, round(height * scale)), max(1, round(width * scale))
+    n = min(3, max(1, int(1 / scale)))
+    rows = ((np.arange(new_h * n) + 0.5) * height / (new_h * n)).astype(int)
+    cols = ((np.arange(new_w * n) + 0.5) * width / (new_w * n)).astype(int)
+    samples = image[np.ix_(rows, cols)].reshape(new_h, n, new_w, n, 3)
+    return (samples.sum(axis=(1, 3), dtype=np.uint16) // (n * n)).astype(np.uint8)
+
+
 @dataclass(frozen=True)
 class TileCandidatePayload:
     """Single retrieved/re-ranked candidate tile shown in the GCS side panel."""
