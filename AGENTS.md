@@ -14,7 +14,7 @@ If your tool doesn't load skills automatically, open the file and follow it.
 | Merge a PR (confirm, green CI, conflicts, squash) | `.claude/skills/merge-pr/SKILL.md` |
 | Run or add a Group A/B experiment | `.claude/skills/run-experiment/SKILL.md` |
 | Exact-value tests for geometry and statistics code | `.claude/skills/add-exact-value-test/SKILL.md` |
-| Set up the Google Colab CLI on this computer (Windows, macOS, Linux) | `.claude/skills/setup-colab-cli/SKILL.md` |
+| Set up Colab on this computer: CLI, sign-in, shared Drive folder, Start Colab button | `.claude/skills/setup-colab-cli/SKILL.md` |
 | Fix a failing CI or pr-hygiene check | `.claude/skills/fix-ci-failure/SKILL.md` |
 
 - **Source of truth:** `.claude/skills/<name>/` (Claude Code format). Edit skills only there.
@@ -61,6 +61,7 @@ If your tool doesn't load skills automatically, open the file and follow it.
 - Ask a human before: merging, closing others' issues/PRs, changing CI or branch settings, adding heavy
   dependencies, or running anything that downloads large models or datasets.
 - Never commit datasets, map tiles, model weights, FAISS indexes, secrets, or notebook outputs.
+  The ID and link of the team's Drive folder are private too: only in `.env`, also not in issues or PRs.
   Large artifacts go in `data/` and `artifacts/` (git-ignored).
 - **Never use test-region data while developing or tuning.** Thresholds and calibration come from
   validation regions only (see evaluation rules below). Code that touches the test split must say so explicitly.

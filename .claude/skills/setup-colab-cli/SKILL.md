@@ -1,12 +1,13 @@
 ---
 name: setup-colab-cli
-description: Set up the Google Colab CLI (`colab`) on this computer - Windows through WSL 2, macOS or Linux - including sign-in, verification and troubleshooting. Use when asked to install or set up the Colab CLI, when `colab` is missing or keeps asking to sign in, or before a task that needs it.
+description: Set up Google Colab for this project on this computer - the Colab CLI (`colab`) on Windows through WSL 2, macOS or Linux, the sign-in, the team's Drive folder in `.env`, and the Start Colab button of the GCS UI. Use when asked to set up Colab, the Colab CLI or the shared Drive folder, when `colab` is missing or keeps asking to sign in, or when Start Colab fails.
 ---
 
-# Set up the Colab CLI
+# Set up Colab for this project
 
 Agent-neutral procedure. The [Colab CLI](https://github.com/googlecolab/google-colab-cli) starts and controls
-Colab runtimes from a terminal. It is a personal tool: never add it to `pyproject.toml`.
+Colab runtimes from a terminal, and the **Start Colab** button of the GCS UI uses it. It is a personal tool: never
+add it to `pyproject.toml`.
 
 **Only a human can:** sign in to Google, give admin rights, and approve starting a runtime, which uses paid
 compute units. Agents prepare the command, ask the human to run it, and then verify.
@@ -15,7 +16,7 @@ compute units. Agents prepare the command, ask the human to run it, and then ver
 - Use your **own** Google account. It needs Colab Pro, or a positive compute unit balance: without one, Colab
   does not allow using a runtime mainly through another web UI, and may stop it
   ([Colab FAQ](https://research.google.com/colaboratory/faq.html)).
-- Already set up? If `colab version` and `colab sessions` (step 3) both work without a question, stop here.
+- CLI already set up? If `colab version` and `colab sessions` (step 3) both work without a question, go to step 5.
 
 ## 1. Find the operating system
 
@@ -94,7 +95,37 @@ colab stop -s setup-check
 ```
 Always run the last command, also when the test fails. A forgotten runtime keeps using compute units.
 
-## 5. If something fails
+## 5. Connect the team's Drive folder
+Needed for UAV-VisLoc. It also keeps model weights, tile features and results between sessions.
+
+1. **Human:** ask a team member for access to the shared folder. In Google Drive, signed in with the **same account
+   as in step 3**, add a shortcut to it to "My Drive".
+2. If the repository has no `.env`, create it: `cp .env.example .env`. On Windows this is the `.env` in Windows, not in
+   Ubuntu. If there is one already, only add or change the line below.
+3. Set the folder ID in `.env`. It is the last part of the folder's address, after `/folders/` and before any `?`:
+   ```dotenv
+   UAV_GEOLOC_DRIVE_FOLDER_ID=<shared-drive-folder-id>
+   ```
+4. Check that Git ignores the file: `git check-ignore .env` prints `.env`.
+
+The ID and link are private and this repository is public. They belong **only** in `.env`: never in code, docs,
+`.env.example`, commits, issues or pull requests. Agents: if the ID is missing, ask the human for it, and do not
+repeat it in your report. `tests/test_private_links.py` fails if a real folder address is committed.
+
+## 6. Check the Start Colab button
+1. Start the GUI, or restart it, because `.env` is only read at the start:
+   ```sh
+   uv run python scripts/launch_gcs_ui.py
+   ```
+2. Open <http://127.0.0.1:8000/api/colab>. It must show `"available": true` and `"drive_folder_configured": true`.
+3. **Human**, because it uses compute units: click the **Backend** badge, tick **Use Google Drive**, press **Start
+   Colab**, open the approval link, allow access, and press **I have allowed it**. The first start installs
+   packages and takes a few minutes. Press **Stop Colab** at the end.
+4. `colab sessions` must then list no session `uav-gcs`.
+
+How the button works, and its other settings: `docs/colab-mcp.md`, "With the Start Colab Button".
+
+## 7. If something fails
 
 | Problem | What to do |
 |---|---|
@@ -104,9 +135,15 @@ Always run the last command, also when the test fails. A forgotten runtime keeps
 | HTTP 502 or 503 when starting | Open <https://colab.research.google.com/> once and accept the terms. Otherwise there is no free capacity: wait, or try another GPU |
 | "Allocation refused" | Too many sessions: `colab sessions`, then stop your own with `colab stop -s <name>` |
 | "Drive credentials could not be propagated" | Approve Drive access with the same Google account as in step 3 |
+| "The Colab CLI is not installed" in the GUI on Windows | The CLI is in another WSL distribution than `Ubuntu`: set `UAV_GEOLOC_WSL_DISTRO` in `.env` |
+| "No project folder" in the GUI | The shortcut is missing, or it was added in another account: step 5 |
+| "The shared Drive folder must contain a folder 'data'" | The ID is of another folder. Use the folder that holds `data`, or the one directly above it |
+| UAV-VisLoc is `[MISSING]` in the GUI | Started without **Use Google Drive** |
+| The runtime may still be running | `colab stop -s uav-gcs`, then `colab sessions` to check |
 | `termios` error | The CLI runs on Windows itself. Use WSL 2 (step 1) |
 
 `colab stop --all` also stops sessions of your other projects. Do not use it unless the human asks for it.
 
-## 6. Report
-Say which system and CLI version were set up, whether step 4 worked, and which steps a human still has to do.
+## 8. Report
+Say which system and CLI version were set up, whether steps 4 and 6 worked, and which steps a human still has to do.
+Do not include the folder ID, tokens or codes.
