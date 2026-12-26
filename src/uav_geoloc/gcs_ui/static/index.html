@@ -1189,7 +1189,6 @@
         <div class="panel">
           <div class="panel-title">
             <span>Batch Sweep Job Runner</span>
-            <span id="sweep-job-id">No active job</span>
           </div>
           <div class="group-grid">
             <div class="field">
@@ -1233,18 +1232,18 @@
               <span id="sweep-progress-text">0%</span>
             </div>
           </div>
-          <p class="hint" id="sweep-hint">Triggers POST /api/sweep and polls GET /api/jobs/&lt;id&gt; for R@1, R@5, R@10, success thresholds, Wilson 95% CIs, and coverage-accuracy curve.</p>
         </div>
 
         <div class="panel">
           <div class="panel-title">
             <span>Coverage-Accuracy Curve</span>
-            <span>Selective Localization (Inline SVG)</span>
+            <label class="check-inline hidden" id="curve-limit" for="ctrl-curve-limit">Correct within &#9432;
+              <select id="ctrl-curve-limit" style="width:auto;"><option value="0">25 m</option></select>
+            </label>
           </div>
           <div class="chart-box">
             <svg id="coverage-svg" viewBox="0 0 560 280" role="img" aria-label="Coverage versus accuracy curve"></svg>
           </div>
-          <p class="hint" id="coverage-caption">Run a batch sweep to plot accuracy versus coverage across confidence thresholds.</p>
         </div>
 
         <div class="panel span-2">
@@ -2895,7 +2894,49 @@
         .sort((a, b) => a.cov - b.cov);
     }
 
-    function renderCoverageCurve(curveData) {
+    // One curve per distance limit. An older backend only sends the one for 25 m.
+    function sweepCurves(result) {
+      const curves = result.accuracy_curves || [
+        { limit_m: 25, curve: result.coverage_accuracy_curve || result.coverage_curve || [] },
+      ];
+      return curves.map((c) => {
+        const label = `${Math.round(c.limit_m)} m`;
+        return { ...c, label: c.is_tile_limit ? `${label} (right tile)` : label };
+      });
+    }
+
+    function curveCaption(c) {
+      if (Object.keys(c.curve).length === 0) return "";
+      const text = `Share of the kept photos within ${Math.round(c.limit_m)} m. `
+        + "A sweep only runs the tile search and answers with the centre of the best tile.";
+      if (c.is_tile_limit) return `${text} At this limit the tile itself is right, so the curve ends at R@1.`;
+      if (c.best_possible === undefined) return text;
+      return `${text} So at most ${(c.best_possible * 100).toFixed(1)}% of all photos can be within this limit, even if every tile is right.`;
+    }
+
+    function renderSweepCurve() {
+      const curves = sweepCurves(state.lastSweepResult);
+      const shown = curves[Number($("ctrl-curve-limit").value)] || curves[0];
+      renderCoverageCurve(shown.curve, `Within ${Math.round(shown.limit_m)} m (%)`);
+      $("curve-limit").title = curveCaption(shown);
+    }
+
+    function updateCurveLimits(result) {
+      const sel = $("ctrl-curve-limit");
+      const wanted = sel.options[sel.selectedIndex].textContent;
+      const labels = sweepCurves(result).map((c) => c.label);
+      $("curve-limit").classList.remove("hidden");
+      sel.innerHTML = "";
+      labels.forEach((label, index) => {
+        const opt = document.createElement("option");
+        opt.value = String(index);
+        opt.textContent = label;
+        sel.appendChild(opt);
+      });
+      sel.value = String(Math.max(0, labels.includes(wanted) ? labels.indexOf(wanted) : labels.indexOf("25 m")));
+    }
+
+    function renderCoverageCurve(curveData, accuracyTitle = "Accuracy (%)") {
       const svg = $("coverage-svg");
       svg.innerHTML = "";
       const W = 560;
@@ -2948,7 +2989,7 @@
         "font-size": 11, "text-anchor": "middle",
         transform: `rotate(-90 14 ${pad.t + plotH / 2})`,
       });
-      yTitle.textContent = "Accuracy (%)";
+      yTitle.textContent = accuracyTitle;
       svg.appendChild(yTitle);
 
       let seriesMap = {};
@@ -2963,7 +3004,7 @@
           x: pad.l + plotW / 2, y: pad.t + plotH / 2, fill: "#64748b",
           "font-size": 12, "text-anchor": "middle",
         });
-        empty.textContent = "No coverage-accuracy data loaded yet";
+        empty.textContent = "Run the sweep for first results.";
         svg.appendChild(empty);
         return;
       }
@@ -3025,12 +3066,8 @@
         }
       }
       $("sweep-summary-meta").textContent = `${rows.length} row(s)`;
-      const curve = result.coverage_accuracy_curve || result.coverage_curve || [];
-      renderCoverageCurve(curve);
-      const count = Array.isArray(curve) ? curve.length : Object.keys(curve || {}).length;
-      $("coverage-caption").textContent = count > 0
-        ? "Plotted selective localization curve from completed sweep."
-        : "Sweep completed without coverage-accuracy curve points.";
+      updateCurveLimits(result);
+      renderSweepCurve();
     }
 
     function stopPolling() {
@@ -3108,7 +3145,6 @@
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
         state.activeJobId = data.job_id;
-        $("sweep-job-id").textContent = `Job: ${data.job_id}`;
         $("sweep-status").textContent = `Status: ${data.status || "queued"}`;
         pollSweepJob(data.job_id);
       } catch (err) {
@@ -3875,6 +3911,7 @@
     $("ctrl-source-split").addEventListener("change", updateSwissAreas);
     $("ctrl-source-split").addEventListener("change", updateRegions);
     $("ctrl-query-frames").addEventListener("change", updateRegions);
+    $("ctrl-curve-limit").addEventListener("change", () => { if (state.lastSweepResult) renderSweepCurve(); });
     $("ctrl-swiss-area").addEventListener("change", updateSwissFields);
     $("btn-load-scene").addEventListener("click", loadSelectedScene);
     $("btn-load-models").addEventListener("click", loadModels);
