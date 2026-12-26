@@ -12,6 +12,7 @@ If your tool doesn't load skills automatically, open the file and follow it.
 | Start work on an issue (blockers, `/claim`, branch, plan) | `.claude/skills/start-issue/SKILL.md` |
 | Verify locally and open a PR | `.claude/skills/open-pr/SKILL.md` |
 | Merge a PR (confirm, green CI, conflicts, squash) | `.claude/skills/merge-pr/SKILL.md` |
+| Run the GCS interface, locally or with Colab | `.claude/skills/run-gcs-ui/SKILL.md` |
 | Run or add a Group A/B experiment | `.claude/skills/run-experiment/SKILL.md` |
 | Exact-value tests for geometry and statistics code | `.claude/skills/add-exact-value-test/SKILL.md` |
 | Set up the Google Colab CLI on this computer (Windows, macOS, Linux) | `.claude/skills/setup-colab-cli/SKILL.md` |
