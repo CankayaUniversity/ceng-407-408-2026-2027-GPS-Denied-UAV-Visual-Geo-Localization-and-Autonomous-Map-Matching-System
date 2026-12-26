@@ -8,7 +8,6 @@ seed: 0
 dataset:
   name: uav_visloc
   split: val
-  map_path: configs/uav_visloc_splits.yaml
   frame_size: 800
   tile_overlap: 0.5
   num_frames: 0  # all frames that the stride leaves

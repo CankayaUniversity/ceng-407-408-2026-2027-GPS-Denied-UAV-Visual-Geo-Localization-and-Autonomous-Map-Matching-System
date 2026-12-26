@@ -13,6 +13,7 @@ import yaml
 
 from uav_geoloc.baselines import default_registry
 from uav_geoloc.config import load_experiment_config
+from uav_geoloc.datasets import load_dataset
 from uav_geoloc.evaluation import FrameEvaluationRecord, wilson_confidence_interval
 from uav_geoloc.group_a import (
     GroupARun,
@@ -130,6 +131,16 @@ def test_validation_config_covers_the_issue(tmp_path: Path) -> None:
     assert vlad["baseline"]["options"]["extractor"]["vlad"] == (
         f"{tmp_path.as_posix()}/uav_visloc_retrieval/vlad_pca_256.npz"
     )
+
+
+def test_validation_runs_find_the_region_list(tmp_path: Path) -> None:
+    """Regression: the list was searched in the data folder, so no run of issue #55 could start."""
+    cfg = load_group_a_config(CONFIGS / "group_a_val.yaml")
+    for run in cfg.runs():
+        dataset = load_experiment_config(write_run_config(cfg, run, tmp_path, tmp_path)).dataset
+        # Without any data, the first file that is missing must be the flight of the right region.
+        with pytest.raises(FileNotFoundError, match=rf"CSV not found: .*{run.region}\.csv"):
+            load_dataset(dataset, data_dir=tmp_path, seed=0)
 
 
 def test_swiss_trial_config_is_valid(tmp_path: Path) -> None:
