@@ -17,8 +17,19 @@
 # - Terrain was assigned from sample frames of 01-06 and 08. Region 09 takes the label of 08 next to
 #   it. Regions 10 and 11 were not looked at: "mixed" is a placeholder until the final evaluation.
 
+# Heights and camera angle:
+# - The dataset's "height" is above sea level. The loader subtracts ground_elevation_m to get the
+#   height above ground. It is the median ground elevation inside the bounds, from the public AWS
+#   Terrain Tiles (zoom 12), so no photo or map of any region was needed for it.
+# - Regions 05 and 11 are hilly (standard deviation of the ground 54 and 62 m, 06: 34 m), so the
+#   height above ground of a single photo is less exact there.
+# - The dataset does not publish the camera angle. 52.4 deg was measured by matching photos with
+#   the map: 52.2 deg in region 02 (8 photos) and 52.7 deg in region 08 (18 photos). Overlapping
+#   photos of 01 and 03-06 give 47 to 55 deg, but less exactly. 09 to 11 were not looked at: they use the same
+#   value, which has to be confirmed before the final evaluation.
+
 dataset: uav_visloc
-version: "2.0"
+version: "2.1"
 
 regions:
   # ---------- Development regions (6 regions) ----------
@@ -31,9 +42,10 @@ regions:
       south: 29.702283
       east: 115.996851
       north: 29.774065
+    ground_elevation_m: 18
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/01/drone
     metadata_csv: uav_visloc/01/01.csv
@@ -48,9 +60,10 @@ regions:
       south: 29.725402
       east: 116.064566
       north: 29.817376
+    ground_elevation_m: 16
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/02/drone
     metadata_csv: uav_visloc/02/02.csv
@@ -65,9 +78,10 @@ regions:
       south: 32.29029
       east: 119.900052
       north: 32.355491
+    ground_elevation_m: 4
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/03/drone
     metadata_csv: uav_visloc/03/03.csv
@@ -82,9 +96,10 @@ regions:
       south: 32.151018
       east: 119.954509
       north: 32.254036
+    ground_elevation_m: 4
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/04/drone
     metadata_csv: uav_visloc/04/04.csv
@@ -99,9 +114,10 @@ regions:
       south: 24.650422
       east: 102.365252
       north: 24.666899
+    ground_elevation_m: 1938
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/05/drone
     metadata_csv: uav_visloc/05/05.csv
@@ -116,9 +132,10 @@ regions:
       south: 32.346944
       east: 109.656837
       north: 32.373177
+    ground_elevation_m: 535
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/06/drone
     metadata_csv: uav_visloc/06/06.csv
@@ -134,9 +151,10 @@ regions:
       south: 30.903521
       east: 120.252951
       north: 30.947227
+    ground_elevation_m: 2
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/08/drone
     metadata_csv: uav_visloc/08/08.csv
@@ -151,9 +169,10 @@ regions:
       south: 30.910733
       east: 120.149648
       north: 30.999512
+    ground_elevation_m: 3
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/09/drone
     metadata_csv: uav_visloc/09/09.csv
@@ -173,9 +192,10 @@ regions:
       south: 40.341475
       east: 115.794041
       north: 40.355093
+    ground_elevation_m: 480
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/10/drone
     metadata_csv: uav_visloc/10/10.csv
@@ -190,9 +210,10 @@ regions:
       south: 38.807825
       east: 101.092483
       north: 38.852301
+    ground_elevation_m: 1795
     camera:
       model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
+      fov_deg: 52.4
       modality: daytime_nadir_rgb
     flight_dir: uav_visloc/11/drone
     metadata_csv: uav_visloc/11/11.csv

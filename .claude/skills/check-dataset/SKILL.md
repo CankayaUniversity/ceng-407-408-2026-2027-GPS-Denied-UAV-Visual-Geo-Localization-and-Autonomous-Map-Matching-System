@@ -46,6 +46,9 @@ Exit code 0: all complete. 1: at least one region is not. 2: wrong call, or a lo
 | map `MISSING` | A map file is missing; some maps come in parts | Get all files under `satellite_map` in the manifest |
 | `metadata not usable` | The CSV lacks values the loader needs. Only the first problem is shown | Compare it with the original dataset. If the values are missing there too, the team decides |
 
+- `photo(s) taken on the ground are not used` is only a note. The loader leaves these photos out, because they show no
+  map (region 06 has six of them). A flight that is listed out of order is sorted by time.
+- The official `height` is above sea level. The loader subtracts `ground_elevation_m` from the manifest.
 - Never fill in missing headings, heights or positions with guessed values. They are ground truth, so the results
   would be wrong without anyone noticing.
 - Leaving a region out changes the experiment. That is a team decision too, and belongs in the issue.

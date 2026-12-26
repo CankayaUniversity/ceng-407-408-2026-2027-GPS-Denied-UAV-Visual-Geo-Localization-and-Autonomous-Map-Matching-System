@@ -16,6 +16,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from typing import Any, Protocol
 
 import numpy as np
@@ -231,6 +232,7 @@ class RegionSplit:
     satellite_map: str | tuple[str, ...]  # several files if the map comes in parts
     epsg: int | None = None
     description: str = ""
+    ground_elevation_m: float = 0.0  # above sea level, like the dataset's ``height``
 
     def __post_init__(self) -> None:
         if not self.region_id.strip():
@@ -242,6 +244,8 @@ class RegionSplit:
             raise ValueError(f"Invalid terrain {self.terrain!r}; expected one of: {supported}")
         if self.epsg is not None and self.epsg <= 0:
             raise ValueError(f"epsg must be positive, got {self.epsg!r}")
+        if not math.isfinite(self.ground_elevation_m):
+            raise ValueError(f"ground_elevation_m must be finite, got {self.ground_elevation_m!r}")
         if not self.satellite_maps:
             raise ValueError(f"Region {self.region_id!r} has no satellite map")
 
@@ -271,6 +275,7 @@ class FlightSequence:
     frames: tuple[FlightFrame, ...]
     satellite_map_paths: tuple[Path, ...]
     frames_missing: int = 0  # listed in the metadata, but without an image
+    frames_on_ground: int = 0  # photos taken before take-off, which are left out
 
     def __post_init__(self) -> None:
         if not self.frames:
@@ -468,6 +473,7 @@ def split_manifest_from_dict(raw: Any, *, source: Path) -> SplitManifest:
                 ),
                 epsg=int(entry["epsg"]) if entry.get("epsg") is not None else None,
                 description=str(entry.get("description", "")),
+                ground_elevation_m=float(entry.get("ground_elevation_m", 0.0)),
             )
         )
 
@@ -475,6 +481,9 @@ def split_manifest_from_dict(raw: Any, *, source: Path) -> SplitManifest:
 
 
 _ALTITUDE_COLUMNS = ("altitude_m", "height", "rel_alt", "altitude")
+_FILENAME_COLUMNS = ("filename", "image", "image_name")
+# A photo lower than this share of the flight's median height was taken on the ground.
+_GROUND_PHOTO_SHARE = 0.25
 
 
 def _first_present(row: dict[str, str], candidates: tuple[str, ...]) -> str | None:
@@ -483,6 +492,37 @@ def _first_present(row: dict[str, str], candidates: tuple[str, ...]) -> str | No
         if value is not None and value.strip() != "":
             return value.strip()
     return None
+
+
+def _height_above_sea_m(row: dict[str, str]) -> float | None:
+    """Return the ``height`` of the official metadata, unless the height above ground is given."""
+    raw = _first_present(row, ("height",))
+    return None if raw is None or _first_present(row, ("altitude_m",)) else float(raw)
+
+
+def _altitude_above_ground_m(row: dict[str, str], ground_elevation_m: float) -> float | None:
+    height = _height_above_sea_m(row)
+    if height is not None:
+        return height - ground_elevation_m
+    raw = _first_present(row, _ALTITUDE_COLUMNS)
+    return None if raw is None else float(raw)
+
+
+def _ground_photo_rows(rows: Sequence[dict[str, str]], ground_elevation_m: float) -> set[int]:
+    """Return the rows of an official flight whose photos were taken on the ground."""
+    found = ((i, _height_above_sea_m(row)) for i, row in enumerate(rows))
+    altitudes = {i: height - ground_elevation_m for i, height in found if height is not None}
+    limit = _GROUND_PHOTO_SHARE * median(altitudes.values()) if altitudes else 0.0
+    # Without a positive limit the ground elevation is wrong. Those frames are refused later.
+    return {i for i, altitude in altitudes.items() if limit > 0 and altitude < limit}
+
+
+def _read_metadata_rows(csv_path: Path) -> list[dict[str, str]]:
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None:
+            raise ValueError(f"Empty metadata CSV with no header: {csv_path}")
+        return [{k.strip(): (v or "") for k, v in row.items() if k is not None} for row in reader]
 
 
 def _parse_timestamp_s(raw_value: str | None) -> float | None:
@@ -516,6 +556,9 @@ def parse_uav_visloc_csv(
     Supports both official UAV-VisLoc columns (``filename, date, lat, lon, height, Phi1``)
     and canonical UTM columns (``filename, timestamp_s, x/easting, y/northing, altitude_m,
     heading_deg``).
+
+    The official ``height`` is above sea level, so the region's ground elevation is subtracted.
+    Photos taken on the ground are left out, and a flight listed out of order is sorted by time.
     """
     if not csv_path.is_file():
         raise FileNotFoundError(
@@ -527,99 +570,107 @@ def parse_uav_visloc_csv(
     region_epsg = region.resolved_epsg
     frames: list[FlightFrame] = []
 
-    with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise ValueError(f"Empty metadata CSV with no header: {csv_path}")
+    rows = _read_metadata_rows(csv_path)
+    on_ground = _ground_photo_rows(rows, region.ground_elevation_m)
+    numbered = False
+    for row_num, row in enumerate(rows):
+        if row_num in on_ground:
+            continue
+        filename = _first_present(row, _FILENAME_COLUMNS)
+        if filename is None:
+            raise ValueError(f"Row {row_num} in {csv_path} is missing a 'filename' column")
 
-        for row_num, raw_row in enumerate(reader):
-            row = {k.strip(): (v or "") for k, v in raw_row.items() if k is not None}
-            filename = _first_present(row, ("filename", "image", "image_name"))
-            if filename is None:
-                raise ValueError(f"Row {row_num} in {csv_path} is missing a 'filename' column")
+        frame_id = _first_present(row, ("frame_id",)) or Path(filename).stem
+        seq_raw = _first_present(row, ("sequence_index", "seq_idx", "index"))
+        numbered = numbered or seq_raw is not None
+        sequence_index = int(seq_raw) if seq_raw is not None else row_num
 
-            frame_id = _first_present(row, ("frame_id",)) or Path(filename).stem
-            seq_raw = _first_present(row, ("sequence_index", "seq_idx", "index"))
-            sequence_index = int(seq_raw) if seq_raw is not None else row_num
+        altitude_m = _altitude_above_ground_m(row, region.ground_elevation_m)
+        if altitude_m is None:
+            raise ValueError(f"Row {row_num} in {csv_path} is missing altitude/height")
 
-            alt_raw = _first_present(row, _ALTITUDE_COLUMNS)
-            if alt_raw is None:
-                raise ValueError(f"Row {row_num} in {csv_path} is missing altitude/height")
-            altitude_m = float(alt_raw)
+        heading_raw = _first_present(row, ("heading_deg", "yaw", "Phi1", "phi1", "heading"))
+        if heading_raw is None:
+            raise ValueError(f"Row {row_num} in {csv_path} is missing heading/Phi1")
+        heading_deg = float(heading_raw)
 
-            heading_raw = _first_present(row, ("heading_deg", "yaw", "Phi1", "phi1", "heading"))
-            if heading_raw is None:
-                raise ValueError(f"Row {row_num} in {csv_path} is missing heading/Phi1")
-            heading_deg = float(heading_raw)
-
-            x_raw = _first_present(row, ("x", "easting", "utm_x"))
-            y_raw = _first_present(row, ("y", "northing", "utm_y"))
-            if x_raw is not None and y_raw is not None:
-                x, y = float(x_raw), float(y_raw)
-                epsg_raw = _first_present(row, ("epsg",))
-                epsg = int(epsg_raw) if epsg_raw is not None else region_epsg
-            else:
-                lat_raw = _first_present(row, ("lat", "latitude"))
-                lon_raw = _first_present(row, ("lon", "longitude", "lng"))
-                if lat_raw is None or lon_raw is None:
-                    raise ValueError(
-                        f"Row {row_num} in {csv_path} must provide either (x, y) or (lat, lon)"
-                    )
-                x, y, epsg = latlon_to_utm(float(lat_raw), float(lon_raw), epsg=region_epsg)
-
-            timestamp_raw = _first_present(row, ("timestamp_s", "timestamp", "date"))
-            timestamp_s = _parse_timestamp_s(timestamp_raw)
-            image_path = dataset_root / region.flight_dir / filename
-            if verify_files and not image_path.is_file():
-                raise FileNotFoundError(
-                    f"UAV-VisLoc frame image not found: {image_path}. "
-                    "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
+        x_raw = _first_present(row, ("x", "easting", "utm_x"))
+        y_raw = _first_present(row, ("y", "northing", "utm_y"))
+        if x_raw is not None and y_raw is not None:
+            x, y = float(x_raw), float(y_raw)
+            epsg_raw = _first_present(row, ("epsg",))
+            epsg = int(epsg_raw) if epsg_raw is not None else region_epsg
+        else:
+            lat_raw = _first_present(row, ("lat", "latitude"))
+            lon_raw = _first_present(row, ("lon", "longitude", "lng"))
+            if lat_raw is None or lon_raw is None:
+                raise ValueError(
+                    f"Row {row_num} in {csv_path} must provide either (x, y) or (lat, lon)"
                 )
+            x, y, epsg = latlon_to_utm(float(lat_raw), float(lon_raw), epsg=region_epsg)
 
-            frames.append(
-                FlightFrame(
-                    frame_id=frame_id,
-                    flight_id=flight_id,
-                    sequence_index=sequence_index,
-                    image_path=image_path,
-                    x=x,
-                    y=y,
-                    epsg=epsg,
-                    heading_deg=heading_deg,
-                    altitude_m=altitude_m,
-                    camera=region.camera,
-                    terrain=region.terrain,
-                    timestamp_s=timestamp_s,
-                    split=region.split,
-                    region_id=region.region_id,
-                )
+        timestamp_raw = _first_present(row, ("timestamp_s", "timestamp", "date"))
+        timestamp_s = _parse_timestamp_s(timestamp_raw)
+        image_path = dataset_root / region.flight_dir / filename
+        if verify_files and not image_path.is_file():
+            raise FileNotFoundError(
+                f"UAV-VisLoc frame image not found: {image_path}. "
+                "Set UAV_GEOLOC_DATA_DIR in your environment or .env file."
             )
+
+        frames.append(
+            FlightFrame(
+                frame_id=frame_id,
+                flight_id=flight_id,
+                sequence_index=sequence_index,
+                image_path=image_path,
+                x=x,
+                y=y,
+                epsg=epsg,
+                heading_deg=heading_deg,
+                altitude_m=altitude_m,
+                camera=region.camera,
+                terrain=region.terrain,
+                timestamp_s=timestamp_s,
+                split=region.split,
+                region_id=region.region_id,
+            )
+        )
 
     if not frames:
         raise ValueError(f"Metadata CSV contains no frame rows: {csv_path}")
-    return frames
+    return frames if numbered else _in_time_order(frames)
 
 
-def mean_flight_altitude_m(csv_path: Path, frame_dir: Path) -> float | None:
-    """Return the mean recorded altitude of a flight, or ``None`` if there is none.
+def _in_time_order(frames: list[FlightFrame]) -> list[FlightFrame]:
+    """Sort and renumber a flight whose photos are not listed in the order they were taken."""
+    times = [f.timestamp_s for f in frames if f.timestamp_s is not None]
+    if len(times) < len(frames) or times == sorted(times):
+        return frames
+    ordered = sorted(frames, key=lambda f: f.timestamp_s or 0.0)
+    return [replace(f, sequence_index=i) for i, f in enumerate(ordered)]
 
-    Only frames with an image count, or all of them if no image is there.
+
+def mean_flight_altitude_m(
+    csv_path: Path, frame_dir: Path, ground_elevation_m: float = 0.0
+) -> float | None:
+    """Return the mean height above ground of a flight, or ``None`` if there is none.
+
+    Only frames with an image count, or all of them if no image is there. Photos taken on the
+    ground never count.
 
     Unlike ``parse_uav_visloc_csv`` this also works for flights without headings.
     """
     if not csv_path.is_file():
         return None
-    with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
-        rows = [
-            {k.strip(): (v or "") for k, v in row.items() if k is not None}
-            for row in csv.DictReader(handle)
-        ]
+    rows = _read_metadata_rows(csv_path)
+    on_ground = _ground_photo_rows(rows, ground_elevation_m)
+    rows = [row for i, row in enumerate(rows) if i not in on_ground]
     present = set(os.listdir(frame_dir)) if frame_dir.is_dir() else set()
-    names = ("filename", "image", "image_name")
-    rows = [row for row in rows if _first_present(row, names) in present] or rows
-    found = [_first_present(row, _ALTITUDE_COLUMNS) for row in rows]
-    values = [float(value) for value in found if value is not None]
-    return sum(values) / len(values) if values else None
+    rows = [row for row in rows if _first_present(row, _FILENAME_COLUMNS) in present] or rows
+    found = [_altitude_above_ground_m(row, ground_elevation_m) for row in rows]
+    values = [value for value in found if value is not None]
+    return math.fsum(values) / len(values) if values else None
 
 
 class IncompleteRegionError(FileNotFoundError):
@@ -631,6 +682,7 @@ class RegionCheck:
     """Which files of a region are present, and whether its metadata can be loaded.
 
     ``frames_listed`` is ``None`` without a CSV. ``metadata_error`` is the loader's first complaint.
+    Photos ``on_ground`` count as listed, but the loader leaves them out.
     """
 
     region_id: str
@@ -639,6 +691,7 @@ class RegionCheck:
     missing: tuple[str, ...]
     map_present: bool
     metadata_error: str | None = None
+    on_ground: tuple[str, ...] = ()
 
     @property
     def frames_found(self) -> int:
@@ -659,15 +712,15 @@ def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
     csv_path = data_dir / region.metadata_csv
     names: list[str] | None = None
     metadata_error: str | None = None
+    on_ground: tuple[str, ...] = ()
     if csv_path.is_file():
-        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
-            rows = [
-                {k.strip(): (v or "") for k, v in row.items() if k is not None}
-                for row in csv.DictReader(handle)
-            ]
-        found = (_first_present(row, ("filename", "image", "image_name")) for row in rows)
-        names = [name for name in found if name is not None]
+        names = []
         try:
+            rows = _read_metadata_rows(csv_path)
+            found = [_first_present(row, _FILENAME_COLUMNS) for row in rows]
+            names = [name for name in found if name is not None]
+            skipped = _ground_photo_rows(rows, region.ground_elevation_m)
+            on_ground = tuple(name for i in sorted(skipped) if (name := found[i]) is not None)
             parse_uav_visloc_csv(csv_path, region, data_dir, verify_files=False)
         except ValueError as exc:
             metadata_error = str(exc)
@@ -680,6 +733,7 @@ def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
         missing=tuple(name for name in names or () if name not in present),
         map_present=all((data_dir / part).is_file() for part in region.satellite_maps),
         metadata_error=metadata_error,
+        on_ground=on_ground,
     )
 
 
@@ -760,8 +814,10 @@ class UAVVisLocDataset:
         _check_split_access(region.split, allow_test=allow_test)
         csv_path = self._data_dir / region.metadata_csv
         missing: tuple[str, ...] = ()
+        on_ground: tuple[str, ...] = ()
         if self._verify_files:
             check = check_region(self._data_dir, region)
+            on_ground = check.on_ground
             missing = check.missing
             # With no image at all, the path is probably wrong, so that is never accepted.
             if missing and (check.frames_found == 0 or not self._allow_missing_frames):
@@ -784,6 +840,7 @@ class UAVVisLocDataset:
             frames=tuple(frames),
             satellite_map_paths=tuple(self._data_dir / part for part in region.satellite_maps),
             frames_missing=len(missing),
+            frames_on_ground=len(on_ground),
         )
 
     def iter_flights(

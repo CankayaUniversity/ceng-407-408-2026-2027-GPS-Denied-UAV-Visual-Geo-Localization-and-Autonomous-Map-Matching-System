@@ -5,6 +5,7 @@ To add a dataset, write a ``DataSourceAdapter`` and add it to ``default_adapters
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -401,7 +402,6 @@ class UAVVisLocSource:
                     "split": ready_split,
                     "region_id": ready_region,
                     "num_frames": 40,
-                    "fov_deg": 73.7,
                 },
                 "splits": list(DEFAULT_ALLOWED_SPLITS),
             }
@@ -418,7 +418,6 @@ class UAVVisLocSource:
                 "split": "dev",
                 "region_id": "01",
                 "num_frames": 40,
-                "fov_deg": 73.7,
             },
             "splits": list(DEFAULT_ALLOWED_SPLITS),
         }
@@ -447,7 +446,9 @@ class UAVVisLocSource:
             if altitude_m is None:
                 # The same tiles as with real photos, so cached features are shared too.
                 recorded = mean_flight_altitude_m(
-                    ctx.resolve(region.metadata_csv), ctx.resolve(region.flight_dir)
+                    ctx.resolve(region.metadata_csv),
+                    ctx.resolve(region.flight_dir),
+                    region.ground_elevation_m,
                 )
                 altitude_m = recorded if recorded is not None else 80.0
             return _load_geotiff_scene(
@@ -472,7 +473,7 @@ class UAVVisLocSource:
             request,
             self.source_id,
             map_path,
-            altitude_m=sum(f.altitude_m for f in frames) / len(frames),
+            altitude_m=math.fsum(f.altitude_m for f in frames) / len(frames),
             fov_deg=region.camera.fov_deg,
             frames=frames,
             more_map_parts=more_parts,
