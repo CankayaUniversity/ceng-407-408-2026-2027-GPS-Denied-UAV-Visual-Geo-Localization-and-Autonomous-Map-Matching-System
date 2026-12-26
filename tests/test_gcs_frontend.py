@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -609,3 +610,68 @@ def test_every_offered_condition_runs_and_exports(group: str) -> None:
         assert (condition != ConditionConfig(name)) == (name != "ideal"), f"{name} has no effect"
     exported = yaml.safe_load(export_experiment_config({"conditions": offered})["yaml"])
     assert [c["name"] for c in exported["conditions"]] == offered
+
+
+def _run_page_function(tmp_path: Path, name: str, body: str) -> Any:
+    """Run ``body`` in Node.js with one function of the page, and return what it prints as JSON."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed")
+    pattern = rf"^    function {name}\(.*?^    }}$"
+    found = re.search(pattern, _parse_index()[0], re.DOTALL | re.MULTILINE)
+    assert found is not None, name
+    script = tmp_path / "part.js"
+    script.write_text(f"{found.group(0)}\n{body}", encoding="utf-8")
+    result = subprocess.run([node, str(script)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("name", "model", "expected"),
+    [
+        ("synthetic_1200px_seed0", "dinov2_vits14", {"stub": False, "px": 1200, "hidden": True}),
+        ("synthetic_1200px_seed0", "stub-offline", {"stub": True, "px": 1200, "hidden": False}),
+        ("satellite08", "dinov2_vits14", {"stub": False, "px": 900, "hidden": True}),
+    ],
+)
+def test_scene_controls_show_the_loaded_scene(
+    tmp_path: Path, name: str, model: str, expected: dict[str, object]
+) -> None:
+    scene = json.dumps({"name": name, "width": 1200, "model_name": model})
+    body = f"""
+    const el = {{
+      "ctrl-source-stub": {{ checked: null }},
+      "ctrl-map-size": {{ value: 900 }},
+      "stub-warning": {{ hidden: null }},
+    }};
+    const $ = (id) => el[id];
+    $("stub-warning").classList = {{
+      toggle(_name, on) {{ $("stub-warning").hidden = on; }},
+    }};
+    syncSceneControls({scene});
+    console.log(JSON.stringify({{
+      stub: el["ctrl-source-stub"].checked,
+      px: Number(el["ctrl-map-size"].value),
+      hidden: el["stub-warning"].hidden,
+    }}));
+    """
+    assert _run_page_function(tmp_path, "syncSceneControls", body) == expected
+
+
+def test_stub_name_matches_the_engine_and_is_off_by_default() -> None:
+    engine = GCSSceneEngine.from_synthetic(
+        map_size=300, altitude_m=40.0, fov_deg=70.0, extractor=make_offline_stub_extractor()
+    )
+    html = _parse_index()[0]
+    assert f'map.model_name === "{engine.model_name}"' in html
+    assert '<input id="ctrl-source-stub" type="checkbox" />' in html
+
+
+def test_vlad_is_only_requested_where_it_may_be_fitted(tmp_path: Path) -> None:
+    cases = "[[false, 'dev'], [false, 'val'], [true, 'dev']]"
+    calls = f"{cases}.map(([stub, split]) => sceneDescriptors(stub, split))"
+    chosen = _run_page_function(
+        tmp_path, "sceneDescriptors", f"console.log(JSON.stringify({calls}));"
+    )
+    assert chosen == [["cls", "gem", "vlad"], ["cls", "gem"], ["cls", "gem"]]
