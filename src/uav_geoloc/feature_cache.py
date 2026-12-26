@@ -13,7 +13,14 @@ from typing import Any, cast
 import numpy as np
 
 _DESC_PREFIX = "desc__"
-_OPTIONAL_KEY_FIELDS = ("map_size", "resolution_m", "seed", "vlad_model_path")
+_OPTIONAL_KEY_FIELDS = (
+    "map_size",
+    "resolution_m",
+    "seed",
+    "vlad_model_path",
+    "region_id",
+    "tile_size_px",
+)
 
 
 def _sanitize_slug(text: str) -> str:
@@ -50,11 +57,14 @@ class FeatureCacheKey:
     vlad_dim: int | None = None
     # Inputs that change the tiles' pixels or descriptors without changing anything above:
     # the synthetic world (size, resolution, seed), a VLAD vocabulary fitted with ``seed``,
-    # or a pre-fitted VLAD model file. Leave ``None`` when they do not apply.
+    # a pre-fitted VLAD model file, or the region of a flight dataset and its tile size, which
+    # follows from the recorded altitudes. Leave ``None`` when they do not apply.
     map_size: int | None = None
     resolution_m: float | None = None
     seed: int | None = None
     vlad_model_path: str | None = None
+    region_id: str | None = None
+    tile_size_px: int | None = None
 
     def canonical_payload(self) -> dict[str, Any]:
         """Return a deterministic JSON-serializable representation of the cache key.
