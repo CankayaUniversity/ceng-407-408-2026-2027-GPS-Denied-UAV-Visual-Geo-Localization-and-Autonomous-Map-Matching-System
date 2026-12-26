@@ -8,20 +8,29 @@
 # - Accessing 'test' via uav_geoloc.data requires explicit allow_test=True.
 # - Scope constraint: daytime nadir RGB imagery only (no oblique/night/thermal).
 
+# Bounds are the map corners from the dataset's satellite_coordinates_range.csv. They decide which
+# regions overlap, so never change them to make a split pass.
+# - Regions 08 and 09 cover some of the same ground, so they must be in the same split.
+# - Region 07 is left out: its map is only about 683 x 50 m, smaller than one tile, and its CSV has
+#   no heading. It also lies only about 150 m from test region 10.
+# - A region that was used in dev or val must never move to test.
+# - Terrain was assigned from sample frames of 01-06 and 08. Region 09 takes the label of 08 next to
+#   it. Regions 10 and 11 were not looked at: "mixed" is a placeholder until the final evaluation.
+
 dataset: uav_visloc
-version: "1.0"
+version: "2.0"
 
 regions:
-  # ---------- Development regions (6 regions, diverse terrains) ----------
+  # ---------- Development regions (6 regions) ----------
   - id: "01"
     split: dev
-    terrain: agricultural
-    description: Changsha farmland and rural roads
+    terrain: urban
+    description: Changjiang-20, town and lakes
     bounds:
-      west: 112.98
-      south: 28.22
-      east: 113.02
-      north: 28.26
+      west: 115.970635
+      south: 29.702283
+      east: 115.996851
+      north: 29.774065
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -32,13 +41,13 @@ regions:
 
   - id: "02"
     split: dev
-    terrain: urban
-    description: Taizhou urban blocks and intersections
+    terrain: mixed
+    description: Changjiang-23, industry, fields and river
     bounds:
-      west: 119.90
-      south: 32.44
-      east: 119.95
-      north: 32.49
+      west: 116.033769
+      south: 29.725402
+      east: 116.064566
+      north: 29.817376
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -49,13 +58,13 @@ regions:
 
   - id: "03"
     split: dev
-    terrain: rural
-    description: Huzhou villages and canal network
+    terrain: agricultural
+    description: Taizhou-1, fields, villages and a town
     bounds:
-      west: 120.06
-      south: 30.86
-      east: 120.12
-      north: 30.91
+      west: 119.805926
+      south: 32.29029
+      east: 119.900052
+      north: 32.355491
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -66,13 +75,13 @@ regions:
 
   - id: "04"
     split: dev
-    terrain: urban
-    description: Hangzhou suburban/urban district
+    terrain: mixed
+    description: Taizhou-6, industry, fields and canals
     bounds:
-      west: 119.96
-      south: 30.25
-      east: 120.02
-      north: 30.30
+      west: 119.90598
+      south: 32.151018
+      east: 119.954509
+      north: 32.254036
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -84,12 +93,12 @@ regions:
   - id: "05"
     split: dev
     terrain: forest
-    description: Xuancheng wooded hills and valleys
+    description: Yunnan, wooded hills
     bounds:
-      west: 118.74
-      south: 30.92
-      east: 118.80
-      north: 30.97
+      west: 102.340055
+      south: 24.650422
+      east: 102.365252
+      north: 24.666899
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -101,12 +110,12 @@ regions:
   - id: "06"
     split: dev
     terrain: rural
-    description: Dongying open rural terrain
+    description: Zhuxi, terraced fields and villages
     bounds:
-      west: 118.65
-      south: 37.42
-      east: 118.71
-      north: 37.47
+      west: 109.63516
+      south: 32.346944
+      east: 109.656837
+      north: 32.373177
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -115,33 +124,16 @@ regions:
     metadata_csv: uav_visloc/06/06.csv
     satellite_map: uav_visloc/06/satellite06.tif
 
-  # ---------- Validation regions (2 regions; thresholds & conformal calibration) ----------
-  - id: "07"
-    split: val
-    terrain: mixed
-    description: Huainan mixed urban-rural area
-    bounds:
-      west: 116.98
-      south: 32.61
-      east: 117.04
-      north: 32.66
-    camera:
-      model: UAV-VisLoc-Nadir-RGB
-      fov_deg: 73.7
-      modality: daytime_nadir_rgb
-    flight_dir: uav_visloc/07/drone
-    metadata_csv: uav_visloc/07/07.csv
-    satellite_map: uav_visloc/07/satellite07.tif
-
+  # ---------- Validation regions (thresholds & conformal calibration) ----------
   - id: "08"
     split: val
     terrain: agricultural
-    description: Yancheng agricultural plains
+    description: Huzhou-3, fields and fish ponds
     bounds:
-      west: 120.14
-      south: 33.34
-      east: 120.20
-      north: 33.39
+      west: 120.136489
+      south: 30.903521
+      east: 120.252951
+      north: 30.947227
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -150,16 +142,15 @@ regions:
     metadata_csv: uav_visloc/08/08.csv
     satellite_map: uav_visloc/08/satellite08.tif
 
-  # ---------- Held-out test regions (3 regions; allow_test=True required) ----------
   - id: "09"
-    split: test
-    terrain: urban
-    description: Hefei dense urban region (held-out test)
+    split: val
+    terrain: agricultural
+    description: Huzhou-3, next to region 08
     bounds:
-      west: 117.22
-      south: 31.82
-      east: 117.28
-      north: 31.87
+      west: 120.030076
+      south: 30.910733
+      east: 120.149648
+      north: 30.999512
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -172,15 +163,16 @@ regions:
       - uav_visloc/09/satellite09_02-01.tif
       - uav_visloc/09/satellite09_02-02.tif
 
+  # ---------- Held-out test regions (allow_test=True required) ----------
   - id: "10"
     split: test
-    terrain: rural
-    description: Chuzhou rural farmland and roads (held-out test)
+    terrain: mixed
+    description: Huailai (held-out test)
     bounds:
-      west: 118.30
-      south: 32.28
-      east: 118.36
-      north: 32.33
+      west: 115.776356
+      south: 40.341475
+      east: 115.794041
+      north: 40.355093
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7
@@ -191,13 +183,13 @@ regions:
 
   - id: "11"
     split: test
-    terrain: forest
-    description: Kunshan forested and mixed terrain (held-out test)
+    terrain: mixed
+    description: Shandan (held-out test)
     bounds:
-      west: 120.94
-      south: 31.37
-      east: 121.00
-      north: 31.42
+      west: 101.013109
+      south: 38.807825
+      east: 101.092483
+      north: 38.852301
     camera:
       model: UAV-VisLoc-Nadir-RGB
       fov_deg: 73.7

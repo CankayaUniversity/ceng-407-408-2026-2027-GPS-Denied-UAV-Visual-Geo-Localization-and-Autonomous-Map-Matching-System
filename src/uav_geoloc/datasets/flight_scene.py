@@ -22,6 +22,7 @@ def scene_from_flight(flight: FlightSequence, cfg: DatasetConfig) -> DatasetScen
         )
 
     map_image, transform, epsg = load_utm_map(flight.satellite_map_paths)
+    flight = flight.in_epsg(epsg)
     metres_per_pixel = abs(transform[0])
     selected_frames = flight.frames[:: cfg.frame_stride]
     if cfg.num_frames > 0:

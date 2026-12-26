@@ -13,7 +13,7 @@ import math
 import os
 import warnings
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -308,6 +308,24 @@ class FlightSequence:
                     )
                 prev_ts = frame.timestamp_s
 
+    def in_epsg(self, epsg: int) -> FlightSequence:
+        """Return the flight with positions in another CRS, such as the UTM zone of its map."""
+        if epsg == self.epsg:
+            return self
+        from rasterio.warp import transform as warp_transform
+
+        xs, ys = warp_transform(
+            f"EPSG:{self.epsg}",
+            f"EPSG:{epsg}",
+            [f.x for f in self.frames],
+            [f.y for f in self.frames],
+        )
+        frames = tuple(
+            replace(f, x=float(x), y=float(y), epsg=epsg)
+            for f, x, y in zip(self.frames, xs, ys, strict=True)
+        )
+        return replace(self, epsg=epsg, frames=frames)
+
 
 def validate_disjoint_splits(regions: Sequence[RegionSplit]) -> None:
     """Verify unique region IDs and zero spatial overlap across ``dev``/``val``/``test``."""
@@ -327,6 +345,24 @@ def validate_disjoint_splits(regions: Sequence[RegionSplit]) -> None:
                     f"Geographic overlap between region {first.region_id!r} ({first.split}) "
                     f"and region {second.region_id!r} ({second.split})"
                 )
+
+
+def _check_frames_in_region(frames: Sequence[FlightFrame], region: RegionSplit) -> None:
+    """Refuse a flight that is mostly outside its region: the split would mean nothing.
+
+    Some frames may lie just past the edge of the map, so half of them are enough.
+    """
+    from rasterio.warp import transform as warp_transform
+
+    lons, lats = warp_transform(
+        f"EPSG:{frames[0].epsg}", "EPSG:4326", [f.x for f in frames], [f.y for f in frames]
+    )
+    inside = sum(region.bounds.contains_point(x, y) for x, y in zip(lons, lats, strict=True))
+    if inside < len(frames) / 2:
+        raise ValueError(
+            f"Only {inside} of {len(frames)} frames of region {region.region_id} lie inside its "
+            f"bounds in the split manifest ({region.bounds}). Correct the bounds or the metadata."
+        )
 
 
 def _check_split_access(split: str, *, allow_test: bool) -> None:
@@ -738,6 +774,7 @@ class UAVVisLocDataset:
         frames = parse_uav_visloc_csv(csv_path, region, self._data_dir, verify_files=False)
         absent = {self._data_dir / region.flight_dir / name for name in missing}
         frames = [f for f in frames if f.image_path not in absent]
+        _check_frames_in_region(frames, region)
         return FlightSequence(
             flight_id=frames[0].flight_id,
             region_id=region.region_id,
