@@ -23,12 +23,44 @@ def render_georeferenced_frame(
     heading_deg: float,
     footprint_m: float,
     size: int = 224,
+    fill: np.ndarray | float | None = None,
 ) -> np.ndarray:
     """Render a nadir RGB view from a north-up UTM map at (east, north).
+
+    Ground outside the map gets the colour ``fill``. Without it, the border pixels are repeated.
 
     ``transform`` is the 6-tuple affine ``(a, b, c, d, e, f)`` where
     ``x = a*col + c`` and ``y = e*row + f`` (with ``a > 0``, ``e < 0``, ``b = d = 0``).
     """
+    cols, rows = _frame_map_pixels(transform, east, north, heading_deg, footprint_m, size)
+    return sample(map_image, cols, rows, fill=fill)
+
+
+def frame_map_coverage(
+    map_shape: tuple[int, ...],
+    transform: tuple[float, ...],
+    east: float,
+    north: float,
+    heading_deg: float,
+    footprint_m: float,
+    size: int = 224,
+) -> float:
+    """Return the share of a frame's pixels, from 0 to 1, that lie on the map."""
+    cols, rows = _frame_map_pixels(transform, east, north, heading_deg, footprint_m, size)
+    height, width = map_shape[:2]
+    inside = (cols >= -0.5) & (cols <= width - 0.5) & (rows >= -0.5) & (rows <= height - 0.5)
+    return float(np.mean(inside))
+
+
+def _frame_map_pixels(
+    transform: tuple[float, ...],
+    east: float,
+    north: float,
+    heading_deg: float,
+    footprint_m: float,
+    size: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the map column and row of every frame pixel."""
     a, b, c, d, e, f = transform
     if b != 0 or d != 0 or a <= 0 or e >= 0:
         raise ValueError("Expected a north-up metric affine transform (a > 0, e < 0, b = d = 0)")
@@ -40,7 +72,7 @@ def render_georeferenced_frame(
 
     cols = (world_e - c) / a - 0.5
     rows = (world_n - f) / e - 0.5
-    return sample(map_image, cols, rows)
+    return cols, rows
 
 
 class SwissImageDatasetAdapter:
