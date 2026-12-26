@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 
 from uav_geoloc.gcs_ui.engine import GCSSceneEngine
-from uav_geoloc.gcs_ui.schema import encode_png_data_url
+from uav_geoloc.gcs_ui.schema import encode_jpeg_data_url
 from uav_geoloc.gcs_ui.server import load_index_html
 
 DEFAULT_HEADING_ERRORS_DEG: tuple[float, ...] = (0.0, 10.0, 30.0)
@@ -126,7 +126,7 @@ def export_static_bundle(
                                 raw_t.row : raw_t.row + raw_t.size,
                                 raw_t.col : raw_t.col + raw_t.size,
                             ]
-                            tile_images[t_key] = encode_png_data_url(crop, max_side=thumb_max_side)
+                            tile_images[t_key] = encode_jpeg_data_url(crop, max_side=thumb_max_side)
                         t_dict = tile.to_dict()
                         t_dict.pop("image_data_url", None)
                         compact_tiles.append(t_dict)
@@ -141,7 +141,7 @@ def export_static_bundle(
                     scenarios[scen_key] = loc_dict
 
     map_dict = engine.map_metadata.to_dict()
-    map_dict["image_data_url"] = encode_png_data_url(engine.map_image, max_side=map_max_side)
+    map_dict["image_data_url"] = encode_jpeg_data_url(engine.map_image, max_side=map_max_side)
     map_dict["descriptors"] = list(desc_list)
 
     bundle = {

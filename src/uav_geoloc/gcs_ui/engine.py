@@ -30,7 +30,7 @@ from uav_geoloc.gcs_ui.schema import (
     MapMetadataPayload,
     PerturbationStepPayload,
     TileCandidatePayload,
-    encode_png_data_url,
+    encode_jpeg_data_url,
     shrink_map,
 )
 from uav_geoloc.gcs_ui.steps import report_step
@@ -550,7 +550,7 @@ class GCSSceneEngine:
             num_tiles=len(tiles),
             descriptors=tuple(self.tile_descriptors.keys()),
             model_name=model_name,
-            image_data_url=encode_png_data_url(
+            image_data_url=encode_jpeg_data_url(
                 shrink_map(self.map_image, max_width=map_preview_max_width)
             ),
         )
@@ -1176,22 +1176,22 @@ class GCSSceneEngine:
                     y=t.y,
                     similarity=score_val,
                     inlier_count=inliers,
-                    image_data_url=encode_png_data_url(crop, max_side=192),
+                    image_data_url=encode_jpeg_data_url(crop, max_side=192),
                 )
             )
 
-        query_url = encode_png_data_url(query_u8, max_side=224)
-        aligned_url = encode_png_data_url(aligned_u8, max_side=224)
+        query_url = encode_jpeg_data_url(query_u8, max_side=224)
+        aligned_url = encode_jpeg_data_url(aligned_u8, max_side=224)
         strip: tuple[PerturbationStepPayload, ...] | None = None
         if include_perturbation_strip:
             strip = (
                 PerturbationStepPayload(
                     label="Raw",
-                    image_data_url=encode_png_data_url(raw_frame, max_side=224),
+                    image_data_url=encode_jpeg_data_url(raw_frame, max_side=224),
                 ),
                 PerturbationStepPayload(
                     label="Tilt/Blur",
-                    image_data_url=encode_png_data_url(tilt_blur_u8, max_side=224),
+                    image_data_url=encode_jpeg_data_url(tilt_blur_u8, max_side=224),
                 ),
                 PerturbationStepPayload(label="Noise/AWGN", image_data_url=query_url),
                 PerturbationStepPayload(

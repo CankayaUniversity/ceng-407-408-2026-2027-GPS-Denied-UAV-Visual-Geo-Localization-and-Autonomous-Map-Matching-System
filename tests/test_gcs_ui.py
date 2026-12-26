@@ -154,7 +154,7 @@ def test_gcs_http_dispatch_endpoints_and_artifacts(tmp_path: Path) -> None:
     assert status == 200
     state = json.loads(state_bytes.decode("utf-8"))
     assert state["map"]["num_tiles"] == len(engine.tiles)
-    assert state["map"]["image_data_url"].startswith("data:image/png;base64,")
+    assert state["map"]["image_data_url"].startswith("data:image/jpeg;base64,")
     assert len(state["artifacts"]) == 1
     assert state["artifacts"][0]["experiment"] == "synthetic_dev"
 
@@ -174,8 +174,8 @@ def test_gcs_http_dispatch_endpoints_and_artifacts(tmp_path: Path) -> None:
     assert status == 200
     loc = json.loads(loc_bytes.decode("utf-8"))
     assert loc["status"] == "ok"
-    assert loc["query"].startswith("data:image/png;base64,")
-    assert loc["north_aligned"].startswith("data:image/png;base64,")
+    assert loc["query"].startswith("data:image/jpeg;base64,")
+    assert loc["north_aligned"].startswith("data:image/jpeg;base64,")
     assert len(loc["top_k_tiles"]) == 3
     assert loc["predicted_xy"] is not None
     assert loc["horizontal_error_m"] is not None

@@ -71,7 +71,7 @@ from uav_geoloc.gcs_ui.jobs import (
     _sweep_samples,
     export_experiment_config,
 )
-from uav_geoloc.gcs_ui.schema import encode_png_data_url
+from uav_geoloc.gcs_ui.schema import encode_jpeg_data_url
 from uav_geoloc.matching import LocalMatcher
 from uav_geoloc.perturbations import (
     apply_gaussian_blur,
@@ -813,8 +813,8 @@ class Head2HeadService:
                     "moved_m": shared.moved_m,
                     "map_coverage": shared.map_coverage,
                 },
-                "original_image": encode_png_data_url(sample.image, max_side=400),
-                "manipulated_image": encode_png_data_url(shared.image, max_side=400),
+                "original_image": encode_jpeg_data_url(sample.image, max_side=400),
+                "manipulated_image": encode_jpeg_data_url(shared.image, max_side=400),
                 "method_a": results[0],
                 "method_b": results[1],
                 "delta": _delta(results[0], results[1]),

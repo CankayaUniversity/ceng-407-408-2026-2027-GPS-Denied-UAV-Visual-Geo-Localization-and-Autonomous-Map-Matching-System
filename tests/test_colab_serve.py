@@ -206,6 +206,12 @@ def test_tunnel_program_is_verified(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     serve.download_cloudflared(target, sha256=digest)
 
 
+def test_tunnel_does_not_use_quic() -> None:
+    """Regression: from Colab, QUIC, the default, was about 40 times slower than HTTP/2."""
+    command = serve.tunnel_command(Path("cloudflared"), 8000)
+    assert command[command.index("--protocol") + 1] == "http2"
+
+
 def test_tunnel_address_is_found_in_the_log() -> None:
     log = (
         "INF Requesting new quick Tunnel on trycloudflare.com...\n"
