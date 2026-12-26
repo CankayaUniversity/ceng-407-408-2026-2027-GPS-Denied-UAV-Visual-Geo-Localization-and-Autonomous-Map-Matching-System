@@ -457,6 +457,30 @@ def test_region_check_counts_missing_files(tmp_path: Path) -> None:
     assert (check.frames_listed, check.missing, check.complete) == (None, (), False)
 
 
+def _drop_csv_column(data_dir: Path, region: RegionSplit, column: str) -> None:
+    path = data_dir / region.metadata_csv
+    rows = [line.split(",") for line in path.read_text(encoding="utf-8").splitlines()]
+    index = rows[0].index(column)
+    kept = [",".join(row[:index] + row[index + 1 :]) for row in rows]
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+def test_region_check_refuses_metadata_the_loader_refuses(tmp_path: Path) -> None:
+    """Regression: a CSV without headings passed the check, but no frame could be loaded."""
+    data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
+    region = manifest.regions[0]
+    assert check_region(data_dir, region).metadata_error is None
+
+    _drop_csv_column(data_dir, region, "Phi1")
+    check = check_region(data_dir, region)
+    assert (check.frames_found, check.missing, check.map_present) == (3, (), True)
+    assert check.metadata_error is not None
+    assert "missing heading/Phi1" in check.metadata_error
+    assert not check.complete
+    with pytest.raises(ValueError, match="missing heading/Phi1"):
+        UAVVisLocDataset(data_dir, manifest).load_flight(region)
+
+
 def test_partial_flights_need_explicit_permission(tmp_path: Path) -> None:
     data_dir, manifest = _create_synthetic_uav_visloc_tree(tmp_path)
     region = manifest.regions[0]
@@ -553,6 +577,12 @@ def test_check_script(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert ["07", "val", "2/3", "1", "yes"] in [
         line.split() for line in capsys.readouterr().out.splitlines()
     ]
+    _drop_csv_column(data_dir, manifest.regions[0], "Phi1")
+    assert script.main(args) == 1
+    out = capsys.readouterr().out
+    assert "region 01: metadata not usable: " in out
+    assert "missing heading/Phi1" in out
+    assert "0 of 2 region(s) complete" in out
     assert script.main([*args, "--split", "test"]) == 2
     assert "allow_test" in capsys.readouterr().err
 

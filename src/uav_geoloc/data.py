@@ -592,13 +592,17 @@ class IncompleteRegionError(FileNotFoundError):
 
 @dataclass(frozen=True)
 class RegionCheck:
-    """Which files of a region are present. ``frames_listed`` is ``None`` without a CSV."""
+    """Which files of a region are present, and whether its metadata can be loaded.
+
+    ``frames_listed`` is ``None`` without a CSV. ``metadata_error`` is the loader's first complaint.
+    """
 
     region_id: str
     split: str
     frames_listed: int | None
     missing: tuple[str, ...]
     map_present: bool
+    metadata_error: str | None = None
 
     @property
     def frames_found(self) -> int:
@@ -606,13 +610,19 @@ class RegionCheck:
 
     @property
     def complete(self) -> bool:
-        return bool(self.frames_listed) and not self.missing and self.map_present
+        return (
+            bool(self.frames_listed)
+            and not self.missing
+            and self.map_present
+            and self.metadata_error is None
+        )
 
 
 def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
     """Compare a region's CSV with its files. No image is opened, and folders are listed once."""
     csv_path = data_dir / region.metadata_csv
     names: list[str] | None = None
+    metadata_error: str | None = None
     if csv_path.is_file():
         with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
             rows = [
@@ -621,6 +631,10 @@ def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
             ]
         found = (_first_present(row, ("filename", "image", "image_name")) for row in rows)
         names = [name for name in found if name is not None]
+        try:
+            parse_uav_visloc_csv(csv_path, region, data_dir, verify_files=False)
+        except ValueError as exc:
+            metadata_error = str(exc)
     frame_dir = data_dir / region.flight_dir
     present = set(os.listdir(frame_dir)) if frame_dir.is_dir() else set()
     return RegionCheck(
@@ -629,6 +643,7 @@ def check_region(data_dir: Path, region: RegionSplit) -> RegionCheck:
         frames_listed=len(names) if names is not None else None,
         missing=tuple(name for name in names or () if name not in present),
         map_present=all((data_dir / part).is_file() for part in region.satellite_maps),
+        metadata_error=metadata_error,
     )
 
 
