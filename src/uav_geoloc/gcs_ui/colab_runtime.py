@@ -43,6 +43,7 @@ _BACKEND_URL = re.compile(r"^UAV_GEOLOC_COLAB_BACKEND_URL=(\S+)")
 _clock = time.monotonic
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _APPROVAL_URL = re.compile(r"https://accounts\.google\.com/\S+")
+_DRIVE_ID = re.compile(r"\.shortcut-targets-by-id/[\w-]+")
 _FOLDER_ID = re.compile(r"[\w-]{10,}")
 _ACTIVE = ("starting", "approval", "running", "stopping")
 
@@ -221,6 +222,10 @@ class ColabRuntime:
             code, output = self._cli("stop", "-s", SESSION, interruptible=False)
             if code == 0 or "not found" in output:
                 return error
+            # Colab ends the runtime itself too, and then there is nothing left to stop.
+            code, output = self._cli("sessions", interruptible=False)
+            if code == 0 and f"[{SESSION}]" not in output:
+                return error
         except (ColabError, OSError):
             pass
         warning = (
@@ -374,4 +379,8 @@ class ColabRuntime:
 
 
 def _last_lines(lines: Sequence[str] | deque[str], count: int = 3) -> str:
-    return " | ".join([line.strip() for line in lines if line.strip()][-count:]) or "no output"
+    """Return the end of an output, or only its error line, without the private folder ID."""
+    found = [_DRIVE_ID.sub("<shared folder>", line.strip()) for line in lines if line.strip()]
+    if found and found[-1].startswith("error: "):
+        return found[-1].removeprefix("error: ")
+    return " | ".join(found[-count:]) or "no output"

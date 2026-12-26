@@ -295,6 +295,15 @@ def stop(processes: Sequence[subprocess.Popen[str]]) -> None:
             process.kill()
 
 
+def describe_end(server_code: int | None) -> str:
+    """Say which program ended; ``None`` means the server still runs, so it was the tunnel."""
+    if server_code is None:
+        return "The tunnel stopped"
+    if server_code == -9:  # SIGKILL, on Linux sent when memory runs out
+        return "The server was killed, probably because the memory was full"
+    return f"The server stopped with exit code {server_code}"
+
+
 def serve_plan(plan: ServePlan, repo_root: Path, *, serve: str, port: int, workspace: Path) -> None:
     """Start the server and the tunnel, and block until one of them ends."""
     token = plan.env["UAV_GEOLOC_COLAB_TOKEN"]
@@ -319,8 +328,7 @@ def serve_plan(plan: ServePlan, repo_root: Path, *, serve: str, port: int, works
         )
         while all(p.poll() is None for p in processes):
             time.sleep(1.0)
-        ended = "server" if processes[0].poll() is not None else "tunnel"
-        raise RuntimeError(f"The {ended} stopped")
+        raise RuntimeError(describe_end(processes[0].poll()))
     finally:
         stop(processes)
 

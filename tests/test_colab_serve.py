@@ -272,6 +272,13 @@ def test_server_and_tunnel_are_stopped_together(
     assert "UAV_GEOLOC_COLAB_BACKEND_URL=https://fake-name" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("code", "message"), [(None, "tunnel"), (-9, "memory was full"), (1, "exit code 1")]
+)
+def test_the_end_of_a_program_is_explained(code: int | None, message: str) -> None:
+    assert message in serve.describe_end(code)
+
+
 def test_failed_server_start_is_reported(tmp_path: Path) -> None:
     process = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"], text=True)
     url = f"http://127.0.0.1:{_free_port()}/"

@@ -47,6 +47,7 @@ if args[0] == "sessions":
     if mode == "signed_out":
         say("Enter the authorization code: ")
         sys.exit(1)
+    say("[uav-gcs] gpu-t4 | Hardware: T4" if session.exists() else "No active sessions found")
 elif args[0] == "status":
     sys.exit(0 if session.exists() else 1)
 elif args[0] == "new":
@@ -75,6 +76,11 @@ elif args[0] == "exec":
     if mode == "crash":
         say("error: token TOKEN is bad")
         sys.exit(0)
+    if mode == "died":
+        say("Using cache found in /content/drive/.shortcut-targets-by-id/1AbC_dEf-GhIjK/x/cache")
+        say("error: The server was killed, probably because the memory was full")
+        session.unlink()
+        sys.exit(0)
     say("UAV_GEOLOC_COLAB_BACKEND_URL=" + (home / "url").read_text())
     if mode == "idle":
         say("@@idle 60")
@@ -82,7 +88,7 @@ elif args[0] == "exec":
     while session.exists():
         time.sleep(0.02)
 elif args[0] == "stop":
-    if mode == "stop_fails":
+    if mode == "stop_fails" or not session.exists():
         sys.exit(1)
     session.unlink()
 """.replace("APPROVAL", APPROVAL).replace("TOKEN", TOKEN)
@@ -263,6 +269,19 @@ def test_failures_are_explained_and_the_runtime_is_ended(
     assert TOKEN not in info["error"]
     assert ("stop" in setup.commands()) is stops
     assert isinstance(setup.switch.active, LocalBackend)
+
+
+def test_crash_on_colab_is_explained_without_private_paths(setup: Setup) -> None:
+    """Regression: the message showed the Drive folder ID, and a runtime that was gone."""
+    setup.mode("died")
+    setup.colab.update({"action": "start"})
+    error = setup.wait("failed")["error"]
+    assert error == "Colab stopped: The server was killed, probably because the memory was full"
+
+
+def test_drive_folder_ids_are_hidden() -> None:
+    line = "in /content/drive/.shortcut-targets-by-id/1AbC_dEf-GhIjK/x/cache"
+    assert colab_runtime._last_lines([line]) == "in /content/drive/<shared folder>/x/cache"
 
 
 def test_stop_while_the_runtime_is_being_created_still_ends_it(setup: Setup) -> None:
