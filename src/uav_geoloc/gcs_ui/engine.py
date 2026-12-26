@@ -19,7 +19,7 @@ from uav_geoloc.confidence import (
     compute_confidence_score,
 )
 from uav_geoloc.data import FlightFrame
-from uav_geoloc.datasets.swissimage import render_georeferenced_frame
+from uav_geoloc.datasets.swissimage import frame_map_coverage, render_georeferenced_frame
 from uav_geoloc.feature_cache import FeatureCacheKey, get_or_compute_tile_features
 from uav_geoloc.features import DinoV2Extractor, VladPCA, l2_normalize
 from uav_geoloc.gcs_ui.schema import (
@@ -469,6 +469,8 @@ class GCSSceneEngine:
         self.frames = tuple(frames)
         # Imagery that query frames are rendered from: the map itself, or another survey of it.
         self.query_image = self.map_image if query_image is None else query_image
+        # Colour of the ground outside the map in frames near its edge.
+        self.outside_rgb = self.query_image.mean(axis=(0, 1))
         if self.query_image.shape != self.map_image.shape:
             raise ValueError("Query imagery and map must share one pixel grid")
         wrong = {f.epsg for f in self.frames} - {epsg}
@@ -698,6 +700,26 @@ class GCSSceneEngine:
         max_row = max(h - margin_px, h * 0.75)
         return min_col, max_col, min_row, max_row
 
+    def _clamp_to_map(self, map_col: float, map_row: float) -> tuple[float, float]:
+        """Keep a point on the map. Near the edge, part of the frame may lie outside it."""
+        height, width = self.map_image.shape[:2]
+        return float(np.clip(map_col, 0.0, width)), float(np.clip(map_row, 0.0, height))
+
+    def _map_coverage(self, east: float, north: float, heading_deg: float) -> float:
+        return frame_map_coverage(
+            self.query_image.shape, self.transform, east, north, heading_deg, self.footprint_m
+        )
+
+    def _click_offset(
+        self, map_col: float | None, map_row: float | None, east: float, north: float
+    ) -> tuple[tuple[float, float] | None, float | None]:
+        """Return the clicked map position and its distance to the frame used instead."""
+        if map_col is None or map_row is None:
+            return None, None
+        a, _b, c, _d, e, f = self.transform
+        x, y = a * map_col + c, e * map_row + f
+        return (x, y), math.hypot(east - x, north - y)
+
     def load_frame(self, frame: FlightFrame) -> QuerySample:
         """Load a real UAV photo with its recorded pose."""
         return QuerySample(
@@ -805,13 +827,12 @@ class GCSSceneEngine:
             east, north, true_heading = frame.x, frame.y, frame.heading_deg
             true_altitude_m, frame_footprint_m = frame.altitude_m, frame.footprint_m
         else:
-            min_col, max_col, min_row, max_row = self._safe_bounds_px()
             if map_col is None or map_row is None:
+                min_col, max_col, min_row, max_row = self._safe_bounds_px()
                 col = float(rng.uniform(min_col, max_col))
                 row = float(rng.uniform(min_row, max_row))
             else:
-                col = float(np.clip(map_col, min_col, max_col))
-                row = float(np.clip(map_row, min_row, max_row))
+                col, row = self._clamp_to_map(map_col, map_row)
             true_heading = (
                 float(rng.uniform(0.0, 360.0))
                 if heading_deg is None
@@ -822,6 +843,8 @@ class GCSSceneEngine:
             north = e * row + f
             true_altitude_m, frame_footprint_m = self.altitude_m, self.footprint_m
         frame_id = frame.frame_id if frame is not None else None
+        requested_xy, moved_m = self._click_offset(map_col, map_row, east, north)
+        map_coverage = None if frame is not None else self._map_coverage(east, north, true_heading)
 
         t0 = time.perf_counter()
 
@@ -849,6 +872,9 @@ class GCSSceneEngine:
                 status="no reliable position found",
                 packet_dropped=True,
                 frame_id=frame_id,
+                requested_xy=requested_xy,
+                moved_m=moved_m,
+                map_coverage=map_coverage,
                 perturbation_strip=None,
                 stage3=None,
                 stage4=None,
@@ -872,6 +898,7 @@ class GCSSceneEngine:
                 true_heading,
                 self.footprint_m,
                 size=224,
+                fill=self.outside_rgb,
             )
         )
 
@@ -1130,6 +1157,9 @@ class GCSSceneEngine:
                 status=status,
                 packet_dropped=False,
                 frame_id=frame_id,
+                requested_xy=requested_xy,
+                moved_m=moved_m,
+                map_coverage=map_coverage,
                 perturbation_strip=strip,
                 stage3=stage3_summary,
                 stage4=stage4_summary,
@@ -1216,6 +1246,9 @@ class GCSSceneEngine:
             status=status,
             packet_dropped=False,
             frame_id=frame_id,
+            requested_xy=requested_xy,
+            moved_m=moved_m,
+            map_coverage=map_coverage,
             perturbation_strip=strip,
             stage3=stage3_summary,
             stage4=stage4_summary,

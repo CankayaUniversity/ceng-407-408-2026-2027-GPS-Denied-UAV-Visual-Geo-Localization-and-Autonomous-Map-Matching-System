@@ -114,6 +114,9 @@ class SharedQuery:
     search_radius_m: float | None
     seed: int
     packet_dropped: bool
+    requested_xy: tuple[float, float] | None = None  # the clicked point; None for random frames
+    moved_m: float | None = None  # distance from the clicked point to the frame that was used
+    map_coverage: float | None = None  # share of a rendered frame that lies on the map
 
 
 def native_frame_size(engine: GCSSceneEngine) -> int:
@@ -141,6 +144,7 @@ def make_shared_query(engine: GCSSceneEngine, params: Mapping[str, Any]) -> Shar
     seed = int(number("seed"))
     rng = np.random.default_rng(seed)
     col, row = optional("map_col"), optional("map_row")
+    clicked = (col, row)
     size = int(number("frame_size", native_frame_size(engine)))
     if not 64 <= size <= 2048:
         raise ValueError(f"frame_size must be within [64, 2048], got {size}")
@@ -150,12 +154,11 @@ def make_shared_query(engine: GCSSceneEngine, params: Mapping[str, Any]) -> Shar
     if engine.frames:
         frame = engine._pick_frame(col, row, rng)
     else:
-        min_col, max_col, min_row, max_row = engine._safe_bounds_px()
         if col is None or row is None:
+            min_col, max_col, min_row, max_row = engine._safe_bounds_px()
             col, row = float(rng.uniform(min_col, max_col)), float(rng.uniform(min_row, max_row))
         else:
-            col = float(np.clip(col, min_col, max_col))
-            row = float(np.clip(row, min_row, max_row))
+            col, row = engine._clamp_to_map(col, row)
         given = optional("heading_deg")
         heading = float(rng.uniform(0.0, 360.0)) if given is None else given % 360.0
     drop_prob = number("packet_loss_prob")
@@ -178,6 +181,7 @@ def make_shared_query(engine: GCSSceneEngine, params: Mapping[str, Any]) -> Shar
             heading,
             engine.footprint_m,
             size=size,
+            fill=engine.outside_rgb,
         )
         sample = QuerySample(image, east, north, heading, engine.altitude_m, engine.footprint_m)
 
@@ -221,6 +225,7 @@ def make_shared_query(engine: GCSSceneEngine, params: Mapping[str, Any]) -> Shar
         angle = float(rng.uniform(0.0, 2.0 * math.pi))
         offset = (base_radius / 2.0) * math.sqrt(float(rng.random()))
         prior_xy = (sample.x + offset * math.cos(angle), sample.y + offset * math.sin(angle))
+    requested_xy, moved_m = engine._click_offset(*clicked, sample.x, sample.y)
     return SharedQuery(
         sample=sample,
         image=image_u8,
@@ -230,6 +235,11 @@ def make_shared_query(engine: GCSSceneEngine, params: Mapping[str, Any]) -> Shar
         search_radius_m=radius_m,
         seed=seed,
         packet_dropped=dropped,
+        requested_xy=requested_xy,
+        moved_m=moved_m,
+        map_coverage=(
+            None if frame else engine._map_coverage(sample.x, sample.y, sample.heading_deg)
+        ),
     )
 
 
@@ -799,6 +809,9 @@ class Head2HeadService:
                     "prior_xy": shared.prior_xy,
                     "effective_search_radius_m": shared.search_radius_m,
                     "packet_dropped": shared.packet_dropped,
+                    "requested_xy": shared.requested_xy,
+                    "moved_m": shared.moved_m,
+                    "map_coverage": shared.map_coverage,
                 },
                 "original_image": encode_png_data_url(sample.image, max_side=400),
                 "manipulated_image": encode_png_data_url(shared.image, max_side=400),
