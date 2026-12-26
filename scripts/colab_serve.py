@@ -73,7 +73,7 @@ def resolve_drive_root(
     """Find the project folder on the mounted Drive.
 
     Order: ``explicit``; the project folder in the shared folder with ``folder_id``, which needs a
-    shortcut to it anywhere in "My Drive"; the default folder in "My Drive".
+    shortcut to it anywhere in "My Drive"; the default folder in "My Drive" if no ID is set.
     """
     if explicit is not None:
         if not explicit.is_dir():
@@ -86,6 +86,11 @@ def resolve_drive_root(
         shared = mount_point / ".shortcut-targets-by-id" / folder_id
         if shared.is_dir():
             return _project_folder(shared)
+        # Never fall back to another folder: features and results would be saved there.
+        raise FileNotFoundError(
+            "The shared Drive folder in UAV_GEOLOC_DRIVE_FOLDER_ID was not found. Add a shortcut "
+            "to it to 'My Drive' of the account you approve, or check the ID in .env."
+        )
     if default.is_dir():
         return default
     raise FileNotFoundError(
@@ -114,11 +119,15 @@ def _project_folder(shared: Path) -> Path:
 
 
 def drive_environment(drive_root: Path, workspace: Path) -> dict[str, str]:
-    """Return the runtime paths: data through the workspace, everything written goes to Drive."""
+    """Return the runtime paths: data through the workspace, results and features go to Drive.
+
+    Copies of maps take several GB, so they stay on the runtime's own disk.
+    """
     return {
         "UAV_GEOLOC_DATA_DIR": str(workspace / "data"),
         "UAV_GEOLOC_CACHE_DIR": str(drive_root / "cache" / "features"),
         "UAV_GEOLOC_ARTIFACTS_DIR": str(drive_root / "artifacts"),
+        "UAV_GEOLOC_MAP_CACHE_DIR": str(workspace / "map-copies"),
     }
 
 

@@ -57,7 +57,8 @@ def drive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_drive_root_precedence(drive: Path, tmp_path: Path) -> None:
     default = drive / "MyDrive" / "uav-geoloc"
     assert serve.resolve_drive_root(None, None, drive) == default
-    assert serve.resolve_drive_root(None, "abc_-1", drive) == default  # no shortcut to it
+    with pytest.raises(FileNotFoundError, match="shortcut"):
+        serve.resolve_drive_root(None, "abc_-1", drive)  # never uses another folder instead
     shared = drive / ".shortcut-targets-by-id" / "abc_-1" / "Team folder"
     shared.mkdir(parents=True)
     with pytest.raises(FileNotFoundError, match="folder 'data'"):
@@ -128,6 +129,7 @@ def test_plan_binds_drive_and_hides_the_token() -> None:
     assert plan.env["UAV_GEOLOC_CACHE_DIR"] == str(Path("root/cache/features"))
     assert plan.env["UAV_GEOLOC_ARTIFACTS_DIR"] == str(Path("root/artifacts"))
     assert plan.env["TORCH_HOME"] == str(Path("root/cache/torch"))
+    assert plan.env["UAV_GEOLOC_MAP_CACHE_DIR"] == str(Path("ws/map-copies"))
     assert plan.env["UAV_GEOLOC_SUPERGLUE_DIR"] == "superglue"
     assert plan.env["UAV_GEOLOC_COLAB_BACKEND_URL"] == ""  # never forwards to itself
     assert plan.env["UAV_GEOLOC_COLAB_TOKEN"] == TOKEN
