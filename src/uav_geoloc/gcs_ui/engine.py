@@ -910,7 +910,7 @@ class GCSSceneEngine:
                 effective_search_radius_m=effective_search_radius_m,
                 heading_deg=None,
                 ground_truth_heading_deg=true_heading,
-                altitude_m=true_altitude_m,
+                altitude_m=None,
                 confidence=0.0,
                 error_radius_m=None,
                 horizontal_error_m=None,
@@ -989,6 +989,7 @@ class GCSSceneEngine:
         # North-alignment and optional barometric altitude rescaling.
         sign = float(rng.choice([-1.0, 1.0])) if heading_error_deg != 0 else 1.0
         telemetry_heading = (true_heading + sign * abs(heading_error_deg)) % 360.0
+        telemetry_alt = true_altitude_m
         if altitude_error_m != 0.0:
             telemetry_alt = max(1.0, true_altitude_m + altitude_error_m)
             aligned_u8 = preprocess_query(
@@ -1199,7 +1200,7 @@ class GCSSceneEngine:
                 effective_search_radius_m=effective_search_radius_m,
                 heading_deg=None,
                 ground_truth_heading_deg=true_heading,
-                altitude_m=true_altitude_m,
+                altitude_m=telemetry_alt,
                 confidence=0.0,
                 error_radius_m=None,
                 horizontal_error_m=None,
@@ -1252,7 +1253,7 @@ class GCSSceneEngine:
             horizontal_error_m: float | None = None
             error_radius_m: float | None = None
             est_heading: float | None = None
-            est_altitude_m: float | None = true_altitude_m
+            est_altitude_m: float | None = telemetry_alt
         else:
             status = "ok"
             if pose_estimate is not None:
@@ -1262,7 +1263,7 @@ class GCSSceneEngine:
             else:
                 predicted_xy = (top1.x, top1.y)
                 est_heading = telemetry_heading
-                est_altitude_m = true_altitude_m
+                est_altitude_m = telemetry_alt
             horizontal_error_m = float(math.hypot(predicted_xy[0] - east, predicted_xy[1] - north))
             # Placeholder without a coverage guarantee: ``error_radius_calibrated`` stays False.
             error_radius_m = float(self.footprint_m * (0.35 + 0.65 * (1.0 - confidence)))

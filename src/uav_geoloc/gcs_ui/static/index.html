@@ -872,7 +872,7 @@
           <div id="map-click-note" class="status-banner notice hidden" role="status"></div>
           <div class="legend">
             <span class="legend-item"><span class="swatch" style="background:#10b981;border-radius:50%"></span>GT Pose + Footprint</span>
-            <span class="legend-item"><span class="swatch" style="background:#f43f5e;border-radius:50%"></span>Predicted 4-DoF Pose</span>
+            <span class="legend-item"><span class="swatch" style="background:#f43f5e;border-radius:50%"></span><span id="legend-estimate">Centre of the most similar tile</span></span>
             <span class="legend-item"><span class="swatch" style="background:rgba(245,158,11,0.35);border:1px solid #f59e0b;border-radius:50%"></span><span id="legend-radius">Preview radius (not calibrated)</span></span>
             <span class="legend-item"><span class="swatch" style="background:transparent;border:2px dashed #38bdf8;border-radius:50%"></span>Prior + Search Radius R</span>
             <span class="legend-item"><span class="swatch" style="background:#94a3b8;border:1px dashed #e2e8f0;border-radius:50%"></span>Old Fix + Growing Search Radius</span>
@@ -918,8 +918,8 @@
             <div class="kpi"><div class="k">Horiz. Error</div><div class="v" id="kpi-err">&mdash;</div></div>
             <div class="kpi"><div class="k">Confidence</div><div class="v" id="kpi-conf">&mdash;</div></div>
             <div class="kpi"><div class="k" id="kpi-rad-label">Preview radius (not calibrated)</div><div class="v" id="kpi-rad">&mdash;</div></div>
-            <div class="kpi"><div class="k">Altitude</div><div class="v" id="kpi-alt">&mdash;</div></div>
-            <div class="kpi"><div class="k">Heading (Est/GT)</div><div class="v" id="kpi-hdg">&mdash;</div></div>
+            <div class="kpi"><div class="k" id="kpi-alt-label">Altitude (Telemetry)</div><div class="v" id="kpi-alt">&mdash;</div></div>
+            <div class="kpi"><div class="k" id="kpi-hdg-label">Heading (Telemetry/GT)</div><div class="v" id="kpi-hdg">&mdash;</div></div>
             <div class="kpi"><div class="k">Pred UTM (E, N)</div><div class="v" id="kpi-utm" style="font-size:11px;">&mdash;</div></div>
             <div class="kpi"><div class="k">Effective R</div><div class="v" id="kpi-eff-r">&mdash;</div></div>
             <div class="kpi"><div class="k">Stage 3 Inliers</div><div class="v" id="kpi-inliers">&mdash;</div></div>
@@ -2083,7 +2083,7 @@
         }));
       }
 
-      // Predicted 4-DoF pose marker + heading arrow
+      // Estimated position marker + heading arrow
       if (res.predicted_xy) {
         const pred = utmToPixel(res.predicted_xy[0], res.predicted_xy[1]);
         if (res.heading_deg !== null && res.heading_deg !== undefined) {
@@ -2115,6 +2115,14 @@
       noise: "Noise/AWGN",
       comms: "RF Outage",
     };
+
+    // Without a Stage 4 pose, only the best tile is known, and heading and altitude are inputs.
+    function showEstimateLabels(res) {
+      const hasPose = Boolean(res.stage4 && res.stage4.pose_found);
+      $("legend-estimate").textContent = hasPose ? "Predicted 4-DoF Pose" : "Centre of the most similar tile";
+      $("kpi-alt-label").textContent = hasPose ? "Altitude" : "Altitude (Telemetry)";
+      $("kpi-hdg-label").textContent = hasPose ? "Heading (Est/GT)" : "Heading (Telemetry/GT)";
+    }
 
     function renderPerturbationStrip(res) {
       const strip = Array.isArray(res.perturbation_strip) ? res.perturbation_strip : [];
@@ -2187,10 +2195,11 @@
       if (res.stage3 && res.stage3.matcher && res.stage3.matcher !== "none") {
         stageParts.push(`Stage 3: ${res.stage3.matcher}`);
       }
-      if (res.stage4 && res.stage4.method && res.stage4.method !== "none") {
-        stageParts.push(`Stage 4: ${res.stage4.method}`);
+      if (res.stage4) {
+        stageParts.push(`Stage 4: ${res.stage4.matcher}${res.stage4.pose_found ? "" : " (no pose found)"}`);
       }
       $("stage-details").textContent = stageParts.join(" · ");
+      showEstimateLabels(res);
 
       renderPerturbationStrip(res);
 
