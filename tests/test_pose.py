@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
+import sys
+import types
 from typing import Any
 
 import numpy as np
@@ -318,3 +321,25 @@ def test_roma_matcher_adapter_with_injected_model() -> None:
 
     with pytest.raises(ValueError, match="num_samples"):
         RoMaMatcher(num_samples=1, model=_FakeRoMaModel())
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_roma_uses_the_compiled_correlation_only_if_installed(
+    monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def load(**kwargs: object) -> object:
+        calls.append(kwargs)
+        return object()
+
+    romatch = types.ModuleType("romatch")
+    romatch.roma_outdoor = romatch.roma_indoor = load  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "romatch", romatch)
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: object() if installed and name == "local_corr" else None,
+    )
+    RoMaMatcher(device="cpu")
+    assert calls == [{"device": "cpu", "use_custom_corr": installed}]
