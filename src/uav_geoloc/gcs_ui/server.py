@@ -16,7 +16,7 @@ from uav_geoloc.gcs_ui.backends import (
     RemoteHTTPBackend,
 )
 from uav_geoloc.gcs_ui.connection import BackendSwitch
-from uav_geoloc.gcs_ui.engine import GCSSceneEngine
+from uav_geoloc.gcs_ui.engine import GCSSceneEngine, load_all_matchers
 from uav_geoloc.gcs_ui.head2head import Head2HeadService
 from uav_geoloc.gcs_ui.jobs import (
     SweepJobManager,
@@ -124,6 +124,7 @@ def dispatch_request(
             if path not in (
                 "/api/localize",
                 "/api/scene/load",
+                "/api/models/load",
                 "/api/sweep",
                 "/api/compare",
                 "/api/export-config",
@@ -146,6 +147,12 @@ def dispatch_request(
                 return _json_response(
                     loaded, status=HTTPStatus.ACCEPTED if "job_id" in loaded else HTTPStatus.OK
                 )
+            if path == "/api/models/load":
+                if isinstance(active_backend, RemoteHTTPBackend):
+                    queued = active_backend.forward(verb, path, parsed)
+                else:
+                    queued = manager.submit_custom(lambda _: {"models": load_all_matchers()})
+                return _json_response(queued, status=HTTPStatus.ACCEPTED)
             if path == "/api/export-config":
                 return _json_response(export_experiment_config(parsed))
             if path in ("/api/sweep", "/api/compare") and isinstance(
