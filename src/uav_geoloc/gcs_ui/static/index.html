@@ -108,6 +108,7 @@
     .source-group label { font-weight: 600; white-space: nowrap; }
     .source-bar select,
     .source-bar input[type="text"],
+    .source-bar input[type="password"],
     .source-bar input[type="number"] {
       width: auto;
       min-width: 110px;
@@ -126,6 +127,8 @@
       margin-left: auto;
       max-width: 440px;
     }
+
+    #conn-hint { color: var(--muted); margin-left: 0; }
 
     .tab-bar {
       display: flex;
@@ -466,6 +469,7 @@
     }
     select,
     input[type="text"],
+    input[type="password"],
     input[type="number"] {
       background: var(--panel);
       color: var(--text);
