@@ -742,3 +742,17 @@ def test_region_dropdown_follows_split_and_query_frames(tmp_path: Path) -> None:
     assert [o["value"] for o in val] == ["", "08"]
     assert older_server == [auto]
     assert '<select id="ctrl-region-id"' in page_html()
+
+
+def test_mode_badge_is_only_shown_for_special_modes(tmp_path: Path) -> None:
+    html = page_html()
+    assert "Live PyTorch" not in html
+    assert '<span class="badge hidden" id="badge-mode">' in html
+    assert 'showMode("Colab session lost")' in html
+    assert 'showMode("Static Snapshot (Vercel)")' in html
+    body = """
+      showMode("Colab session lost");
+      const shown = [elements["badge-mode"].hidden, elements["mode-text"].textContent];
+      console.log(JSON.stringify(shown));
+    """
+    assert run_page_functions(tmp_path, ("showMode",), body) == [False, "Colab session lost"]
