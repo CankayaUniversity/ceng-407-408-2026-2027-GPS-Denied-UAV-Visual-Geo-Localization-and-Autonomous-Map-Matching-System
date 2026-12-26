@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -182,6 +184,24 @@ def test_drive_waits_for_the_approval(setup: Setup, monkeypatch: pytest.MonkeyPa
         setup.colab.update({"action": "confirm_drive"})
 
 
+def test_start_time_counts_up_and_stays_after_connecting(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [100.0]
+    monkeypatch.setattr(colab_runtime, "_clock", lambda: now[0])
+    assert setup.colab.describe()["start_seconds"] is None
+    setup.colab.update({"action": "start", "use_drive": True})
+    setup.wait("approval", "failed")
+    now[0] = 112.5
+    assert setup.colab.describe()["start_seconds"] == 12.5
+    setup.colab.update({"action": "confirm_drive"})
+    assert setup.wait("running", "failed")["start_seconds"] == 12.5
+    now[0] = 500.0
+    assert setup.colab.describe()["start_seconds"] == 12.5
+    setup.colab.update({"action": "stop"})
+    assert setup.wait("idle", "failed")["start_seconds"] is None
+
+
 def test_approval_can_be_repeated_without_a_new_runtime(setup: Setup) -> None:
     """Regression: pressing the button before access was given ended the whole runtime."""
     setup.mode("early_click")
@@ -353,7 +373,25 @@ def test_checkout_updates_an_older_copy(tmp_path: Path, monkeypatch: pytest.Monk
 def test_page_has_the_colab_controls() -> None:
     html = load_index_html().decode("utf-8")
     ids = ("btn-colab-start", "btn-colab-stop", "btn-colab-approved", "colab-drive", "colab-gpu")
+    assert 'id="colab-clock"' in html
     for element in ids:
         assert f'id="{element}"' in html
     for gpu in colab_runtime.GPUS:
         assert f'<option value="{gpu}">' in html
+
+
+def test_timer_text(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed")
+    html = load_index_html().decode("utf-8")
+    found = re.search(r"^    function colabClockText\(.*?^    }$", html, re.DOTALL | re.MULTILINE)
+    assert found is not None
+    cases = "[['starting', 0], ['approval', 9.876], ['running', 83.4], ['idle', null]]"
+    script = tmp_path / "clock.js"
+    script.write_text(
+        f"{found.group(0)}\nconsole.log(JSON.stringify({cases}.map((c) => colabClockText(...c))));",
+        encoding="utf-8",
+    )
+    result = subprocess.run([node, str(script)], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout) == ["(0.00s)", "(9.88s)", "Done (in 83.40 seconds)", ""]

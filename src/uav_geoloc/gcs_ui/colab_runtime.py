@@ -40,6 +40,7 @@ SERVE_ARGS = ("--with-lightglue", "--with-roma", "--with-baselines")
 SETUP_HINT = "See .claude/skills/setup-colab-cli/SKILL.md."
 
 _BACKEND_URL = re.compile(r"^UAV_GEOLOC_COLAB_BACKEND_URL=(\S+)")
+_clock = time.monotonic
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _APPROVAL_URL = re.compile(r"https://accounts\.google\.com/\S+")
 _FOLDER_ID = re.compile(r"[\w-]{10,}")
@@ -93,18 +94,26 @@ class ColabRuntime:
         self._error = ""
         self._approval_url = ""
         self._backend_url = ""
+        self._started_at = 0.0
+        self._start_seconds = 0.0
 
     # ---------- called by the API ----------
 
     def describe(self) -> dict[str, Any]:
         """Describe the state, without the token and the Drive folder."""
         with self._lock:
+            seconds: float | None = None
+            if self._state in ("starting", "approval"):
+                seconds = _clock() - self._started_at
+            elif self._state == "running":
+                seconds = self._start_seconds
             return {
                 "available": not self._switch.locked,
                 "state": self._state,
                 "step": self._step,
                 "error": self._error or None,
                 "approval_url": self._approval_url or None,
+                "start_seconds": seconds,
                 "gpus": list(GPUS),
                 "idle_minutes": IDLE_MINUTES,
                 "drive_folder_configured": bool(os.environ.get("UAV_GEOLOC_DRIVE_FOLDER_ID")),
@@ -153,6 +162,7 @@ class ColabRuntime:
             if self._state in _ACTIVE:
                 raise BackendError("Colab is already running or starting", status_code=409)
             self._state, self._step = "starting", "Checking the Colab CLI"
+            self._started_at = _clock()
             self._error = self._approval_url = self._backend_url = ""
             self._cancel = threading.Event()
             self._thread = threading.Thread(
@@ -360,6 +370,7 @@ class ColabRuntime:
             if self._cancel.is_set():
                 raise _Cancelled
             self._state, self._step = "running", ""
+            self._start_seconds = _clock() - self._started_at
 
 
 def _last_lines(lines: Sequence[str] | deque[str], count: int = 3) -> str:

@@ -765,6 +765,7 @@
       <button id="btn-colab-start" class="btn-primary btn-compact" type="button">Start Colab</button>
       <button id="btn-colab-stop" class="btn-secondary btn-compact" type="button" disabled>Stop Colab</button>
       <span class="conn-note" id="colab-status" role="status">Uses compute units of your Colab account until it is stopped.</span>
+      <strong class="conn-note" id="colab-clock" style="font-variant-numeric:tabular-nums;"></strong>
       <span class="source-group hidden" id="colab-approval">
         <a id="colab-approval-link" class="conn-note" target="_blank" rel="noopener noreferrer">1. Allow access to Google Drive</a>
         <button id="btn-colab-approved" class="btn-primary btn-compact" type="button">2. I have allowed it</button>
@@ -2341,6 +2342,31 @@
     const COLAB_BUSY = ["starting", "approval", "running", "stopping"];
     let colabState = null;
     let colabTimer = null;
+    let colabClock = null;
+    let colabClockStart = null;
+
+    function colabClockText(colab, seconds) {
+      if (colab === "running") return `Done (in ${seconds.toFixed(2)} seconds)`;
+      return seconds === null ? "" : `(${seconds.toFixed(2)}s)`;
+    }
+
+    // Counts in the page, so it runs smoothly. The server keeps the time across a reload.
+    function runColabClock(colab, seconds) {
+      const counting = colab !== "running" && seconds !== null;
+      if (!counting) {
+        clearInterval(colabClock);
+        colabClock = colabClockStart = null;
+        $("colab-clock").textContent = colabClockText(colab, seconds);
+        return;
+      }
+      if (colabClock !== null) return;
+      colabClockStart = performance.now() - seconds * 1000;
+      const tick = () => {
+        $("colab-clock").textContent = colabClockText(colab, (performance.now() - colabClockStart) / 1000);
+      };
+      tick();
+      colabClock = setInterval(tick, 50);
+    }
 
     function applyColab(info) {
       const before = colabState;
@@ -2365,17 +2391,23 @@
       } else {
         $("colab-status").textContent = "Uses compute units of your Colab account until it is stopped.";
       }
+      runColabClock(info.state, info.start_seconds);
       $("colab-approval").classList.toggle("hidden", info.state !== "approval");
       if (info.approval_url) $("colab-approval-link").href = info.approval_url;
       $("colab-error").textContent = info.error || "";
       $("colab-error").classList.toggle("hidden", !info.error);
 
       if (before === null) {
-        if (busy && info.state !== "running" || info.error) showConnectionPanel(true);
+        const justConnected = location.hash === "#colab-connected";
+        if (justConnected) history.replaceState(null, "", location.pathname + location.search);
+        if (busy && info.state !== "running" || info.error || justConnected) showConnectionPanel(true);
       } else if (before !== info.state) {
         // The active backend changed, and with it scene, sources and jobs.
         const remote = Boolean(state.backend && state.backend.mode === "remote_colab");
-        if ((info.state === "running") !== remote && (info.state === "running" || !busy)) location.reload();
+        if ((info.state === "running") !== remote && (info.state === "running" || !busy)) {
+          if (info.state === "running") location.hash = "colab-connected";
+          location.reload();
+        }
       }
     }
 
@@ -2392,11 +2424,12 @@
       if (info) applyColab(info);
       const busy = COLAB_BUSY.includes(colabState);
       clearTimeout(colabTimer);
-      colabTimer = setTimeout(pollColab, busy && colabState !== "running" ? 1500 : 15000);
+      colabTimer = setTimeout(pollColab, busy && colabState !== "running" ? 500 : 15000);
     }
 
     async function controlColab(body) {
       $("colab-error").classList.add("hidden");
+      if (body.action === "start") runColabClock("starting", 0);
       try {
         const resp = await fetch("/api/colab", {
           method: "POST",
@@ -2408,6 +2441,7 @@
         applyColab(data);
         pollColab();
       } catch (err) {
+        if (body.action === "start") runColabClock("idle", null);
         $("colab-error").textContent = `Failed: ${err.message}`;
         $("colab-error").classList.remove("hidden");
       }
