@@ -212,7 +212,9 @@ def choose_token(env: Mapping[str, str]) -> tuple[str, bool]:
 
 def tunnel_command(cloudflared: Path, port: int) -> list[str]:
     """Return the command of a Cloudflare quick tunnel, which needs no account."""
-    return [str(cloudflared), "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"]
+    # Measured from Colab: about 3,000 kB/s with HTTP/2, but below 120 kB/s with QUIC, the default.
+    options = ["--no-autoupdate", "--protocol", "http2"]
+    return [str(cloudflared), "tunnel", *options, "--url", f"http://127.0.0.1:{port}"]
 
 
 def connection_lines(url: str, token: str, serve: str) -> str:
