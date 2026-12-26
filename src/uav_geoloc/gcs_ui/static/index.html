@@ -414,43 +414,12 @@
       outline: 2px solid var(--cyan);
       outline-offset: 2px;
     }
-    .manip-summary {
-      font-size: 10px;
-      font-family: ui-monospace, monospace;
-      padding: 2px 7px;
-      border-radius: 999px;
-      background: rgba(15, 23, 42, 0.7);
-      border: 1px solid var(--border);
-      color: var(--muted);
-      white-space: nowrap;
-    }
-    .manip-summary.active {
-      background: rgba(56, 189, 248, 0.16);
-      border-color: rgba(56, 189, 248, 0.45);
-      color: #7dd3fc;
-    }
     .manip-body {
       padding: 9px 11px 11px;
       border-top: 1px solid rgba(38, 51, 77, 0.85);
       display: flex;
       flex-direction: column;
       gap: 8px;
-    }
-    .manip-count {
-      font-size: 10px;
-      font-family: ui-monospace, monospace;
-      padding: 2px 7px;
-      border-radius: 999px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      color: var(--muted);
-      text-transform: none;
-      letter-spacing: 0;
-    }
-    .manip-count.has-active {
-      background: rgba(56, 189, 248, 0.16);
-      border-color: rgba(56, 189, 248, 0.45);
-      color: #7dd3fc;
     }
     .field {
       display: flex;
@@ -777,7 +746,7 @@
       </span>
       <span class="source-hint hidden" id="colab-error" role="alert"></span>
     </div>
-    <div class="source-bar">
+    <div class="source-bar" id="conn-manual">
       <div class="source-group">
         <label for="conn-url">Colab address</label>
         <input id="conn-url" type="text" autocomplete="off" spellcheck="false" placeholder="address printed by the notebook" style="width:300px;" />
@@ -789,8 +758,8 @@
       <button id="btn-conn-connect" class="btn-primary btn-compact" type="button">Connect</button>
       <button id="btn-conn-disconnect" class="btn-secondary btn-compact" type="button" disabled>Disconnect</button>
       <span class="conn-note">For a backend started with notebooks/colab_runtime.ipynb. Its last cell prints both values.</span>
-      <span class="source-hint hidden" id="conn-error" role="alert"></span>
     </div>
+    <p class="source-hint hidden" id="conn-error" role="alert" style="margin:0;"></p>
     </div>
 
     <div class="source-bar">
@@ -956,8 +925,7 @@
 
           <div class="control-group">
             <div class="group-header">
-              <span>Pipeline Stages (2 &ndash; 4)</span>
-              <span id="effective-radius-preview" style="color:var(--muted);font-family:ui-monospace,monospace;">R: full map</span>
+              <span>Configuration</span>
             </div>
             <div class="group-grid">
               <div class="field">
@@ -1009,7 +977,6 @@
           <div class="manip-section" id="manipulations-section">
             <div class="group-header">
               <span>Camera &amp; RF Manipulations</span>
-              <span id="manipulations-active-count" class="manip-count">0 active</span>
             </div>
             <p class="hint">Toggle any manipulation on to reveal its settings and apply it to the current query.</p>
             <div class="manip-list">
@@ -1019,7 +986,6 @@
                     <span class="switch"><input id="toggle-rotation" type="checkbox" /><span class="switch-track"></span></span>
                     <span>UAV Flight Rotation</span>
                   </span>
-                  <span class="manip-summary" id="summary-rotation">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-rotation">
                   <div class="group-grid">
@@ -1044,7 +1010,6 @@
                     <span class="switch"><input id="toggle-heading" type="checkbox" /><span class="switch-track"></span></span>
                     <span>Yaw Heading Error</span>
                   </span>
-                  <span class="manip-summary" id="summary-heading">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-heading">
                   <div class="field">
@@ -1060,7 +1025,6 @@
                     <span class="switch"><input id="toggle-tilt" type="checkbox" /><span class="switch-track"></span></span>
                     <span>Gimbal Tilt (Pitch / Roll)</span>
                   </span>
-                  <span class="manip-summary" id="summary-tilt">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-tilt">
                   <div class="group-grid">
@@ -1082,7 +1046,6 @@
                     <span class="switch"><input id="toggle-alt" type="checkbox" /><span class="switch-track"></span></span>
                     <span>Barometric Altitude Error</span>
                   </span>
-                  <span class="manip-summary" id="summary-alt">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-alt">
                   <div class="field" id="field-alt-err">
@@ -1098,7 +1061,6 @@
                     <span class="switch"><input id="toggle-defocus" type="checkbox" /><span class="switch-track"></span></span>
                     <span>Gaussian Defocus Blur</span>
                   </span>
-                  <span class="manip-summary" id="summary-defocus">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-defocus">
                   <div class="field" id="field-defocus">
@@ -1114,7 +1076,6 @@
                     <span class="switch"><input id="toggle-motion" type="checkbox" /><span class="switch-track"></span></span>
                     <span>Forward Motion Blur</span>
                   </span>
-                  <span class="manip-summary" id="summary-motion">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-motion">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
@@ -1151,7 +1112,6 @@
                     <span class="switch"><input id="toggle-bright" type="checkbox" /><span class="switch-track"></span></span>
                     <span>Brightness Shift</span>
                   </span>
-                  <span class="manip-summary" id="summary-bright">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-bright">
                   <div class="field" id="field-bright">
@@ -1167,7 +1127,6 @@
                     <span class="switch"><input id="toggle-noise" type="checkbox" /><span class="switch-track"></span></span>
                     <span>Noise &amp; RF AWGN</span>
                   </span>
-                  <span class="manip-summary" id="summary-noise">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-noise">
                   <div class="group-grid">
@@ -1194,7 +1153,6 @@
                     <span class="switch"><input id="toggle-comms" type="checkbox" /><span class="switch-track"></span></span>
                     <span>RF Packet Loss &amp; Outage</span>
                   </span>
-                  <span class="manip-summary" id="summary-comms">Off</span>
                 </label>
                 <div class="manip-body hidden" id="config-comms">
                   <div class="group-grid">
@@ -1838,80 +1796,12 @@
       }
     }
 
-    function formatManipSummary(key) {
-      if (!isManipEnabled(key)) return "Off";
-      if (key === "rotation") {
-        return $("ctrl-rotation-mode").value === "manual"
-          ? `${$("ctrl-rotation-deg").value}°`
-          : "Random";
-      }
-      if (key === "heading") return `±${$("ctrl-heading-err").value}°`;
-      if (key === "tilt") {
-        const p = Number($("ctrl-pitch").value);
-        const r = Number($("ctrl-roll").value);
-        return `P ${p}° / R ${r}°`;
-      }
-      if (key === "alt") {
-        const a = Number($("ctrl-alt-err").value);
-        return `${a > 0 ? "+" : ""}${a} m`;
-      }
-      if (key === "defocus") return `σ=${Number($("ctrl-defocus").value).toFixed(2)}`;
-      if (key === "motion") {
-        const ang = Number($("ctrl-motion-angle").value);
-        if ($("ctrl-motion-mode").value === "physical") {
-          return `${$("ctrl-speed").value} m/s · ${Number($("ctrl-exposure").value).toFixed(3)}s`;
-        }
-        return `${Number($("ctrl-motion-px").value).toFixed(1)} px @ ${ang}°`;
-      }
-      if (key === "bright") return `${Number($("ctrl-bright").value).toFixed(2)}x`;
-      if (key === "noise") {
-        const parts = [];
-        if ($("ctrl-snr").value !== "") parts.push(`${$("ctrl-snr").value} dB`);
-        if (Number($("ctrl-noise").value) > 0) parts.push(`σ=${$("ctrl-noise").value}`);
-        return parts.length > 0 ? parts.join(" · ") : "0";
-      }
-      if (key === "comms") {
-        const parts = [];
-        const loss = Number($("ctrl-packet-loss").value);
-        const frames = Number($("ctrl-frames-since-fix").value);
-        if (loss > 0) parts.push(`loss ${(loss * 100).toFixed(0)}%`);
-        if (frames > 0) parts.push(`gap ${frames}f`);
-        return parts.length > 0 ? parts.join(" · ") : "0";
-      }
-      return "On";
-    }
-
     function syncManipulationsUI() {
-      let activeCount = 0;
       for (const key of MANIPULATION_KEYS) {
         const enabled = isManipEnabled(key);
-        if (enabled) activeCount += 1;
         $(`card-${key}`).classList.toggle("enabled", enabled);
         $(`config-${key}`).classList.toggle("hidden", !enabled);
-        const sumEl = $(`summary-${key}`);
-        sumEl.textContent = formatManipSummary(key);
-        sumEl.classList.toggle("active", enabled);
       }
-      const badge = $("manipulations-active-count");
-      badge.textContent = `${activeCount} active`;
-      badge.classList.toggle("has-active", activeCount > 0);
-      updateEffectiveRadiusPreview();
-    }
-
-    function updateEffectiveRadiusPreview() {
-      const radRaw = $("ctrl-radius").value;
-      if (!radRaw) {
-        $("effective-radius-preview").textContent = "R: full map";
-        return;
-      }
-      const baseR = Number(radRaw);
-      const commsOn = isManipEnabled("comms");
-      const frames = commsOn ? Number($("ctrl-frames-since-fix").value || 0) : 0;
-      const tx = Number($("ctrl-tx-interval").value || 1);
-      const maxSpeed = Number($("ctrl-max-speed").value || 15);
-      const expanded = baseR + frames * tx * maxSpeed;
-      $("effective-radius-preview").textContent =
-        frames > 0 ? `R_eff: ${expanded.toFixed(0)} m` : `R: ${baseR.toFixed(0)} m`;
     }
 
     function syncRotationModeUI() {
@@ -2456,6 +2346,16 @@
       $("conn-error").classList.toggle("hidden", !message);
     }
 
+    let canDisconnect = false;
+
+    // While one way to connect is in use, the other one is hidden until it is disconnected.
+    function showConnectionRows() {
+      if (colabState === null) return;  // not known yet
+      const byColab = COLAB_BUSY.includes(colabState);
+      $("conn-manual").classList.toggle("hidden", byColab);
+      $("colab-bar").classList.toggle("hidden", !byColab && canDisconnect);
+    }
+
     // Returns null on servers without this endpoint and on the static site.
     async function fetchConnection() {
       try {
@@ -2465,6 +2365,8 @@
         $("conn-url").value = conn.url || "";
         $("btn-conn-connect").disabled = !conn.switchable;
         $("btn-conn-disconnect").disabled = !conn.can_disconnect;
+        canDisconnect = conn.can_disconnect;
+        showConnectionRows();
         return conn;
       } catch (_err) {
         return null;
@@ -2527,6 +2429,7 @@
       const busy = COLAB_BUSY.includes(info.state);
       $("btn-colab-start").disabled = busy || !info.available;
       $("btn-colab-stop").disabled = !busy || info.state === "stopping";
+      showConnectionRows();
       for (const id of ["colab-gpu", "colab-drive"]) $(id).disabled = busy;
       if (busy) {
         $("btn-conn-connect").disabled = true;
@@ -3948,7 +3851,6 @@
       if (state.mode === "static") renderStaticScenario();
     });
     $("ctrl-radius").addEventListener("change", () => {
-      updateEffectiveRadiusPreview();
       if (state.mode === "static") renderStaticScenario();
     });
     $("ctrl-rotation-mode").addEventListener("change", () => {

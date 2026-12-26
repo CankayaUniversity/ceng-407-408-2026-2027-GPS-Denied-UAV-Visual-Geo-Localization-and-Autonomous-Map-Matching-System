@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import yaml
+from gcs_page import run_page_functions
 
 from uav_geoloc.config import ConditionConfig
 from uav_geoloc.gcs_ui import (
@@ -356,7 +357,6 @@ def test_index_html_declares_inspector_controls_and_perturbation_strip() -> None
         "ctrl-frames-since-fix",
         "ctrl-tx-interval",
         "ctrl-max-speed",
-        "effective-radius-preview",
         "perturbation-strip",
         "strip-original",
         "strip-manipulated",
@@ -495,17 +495,55 @@ def test_index_html_served_by_dispatch_request() -> None:
 
 
 def test_index_html_declares_toggleable_manipulation_cards() -> None:
-    _html, parser = _parse_index()
+    html, parser = _parse_index()
     ids = set(parser.ids)
     keys = ("rotation", "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms")
-    required = {"manipulations-section", "manipulations-active-count"}
+    required = {"manipulations-section"}
     for key in keys:
         required.add(f"card-{key}")
         required.add(f"toggle-{key}")
-        required.add(f"summary-{key}")
         required.add(f"config-{key}")
     missing = sorted(required - ids)
     assert not missing, f"Missing manipulation toggle card IDs: {missing}"
+    # The switches show what is on, so there are no extra status labels.
+    assert "manip-summary" not in html
+    assert "manip-count" not in html
+
+
+@pytest.mark.parametrize(
+    ("colab", "can_disconnect", "start_hidden", "manual_hidden"),
+    [
+        ("idle", False, False, False),
+        ("starting", False, False, True),
+        ("running", True, False, True),  # connected by the Start Colab button
+        ("idle", True, True, False),  # connected by address
+        ("failed", False, False, False),
+    ],
+)
+def test_only_the_used_way_to_connect_is_shown(
+    tmp_path: Path, colab: str, can_disconnect: bool, start_hidden: bool, manual_hidden: bool
+) -> None:
+    body = (
+        'const COLAB_BUSY = ["starting", "approval", "running", "stopping"];'
+        f"let colabState = {json.dumps(colab)}, canDisconnect = {json.dumps(can_disconnect)};"
+        "showConnectionRows();"
+        'console.log(JSON.stringify([$("colab-bar").hidden, $("conn-manual").hidden]));'
+    )
+    shown = run_page_functions(tmp_path, ("showConnectionRows",), body)
+    assert shown == [start_hidden, manual_hidden]
+
+
+def test_connection_error_is_outside_of_the_rows_that_can_be_hidden() -> None:
+    html, _ = _parse_index()
+    row = html[html.index('id="conn-manual"') :]
+    assert row.index("\n    </div>\n") < row.index('id="conn-error"')
+
+
+def test_configuration_header_has_no_radius_text() -> None:
+    html, _ = _parse_index()
+    assert "<span>Configuration</span>" in html
+    assert "Pipeline Stages" not in html
+    assert "effective-radius-preview" not in html
 
 
 def test_script_is_valid_javascript(tmp_path: Path) -> None:
