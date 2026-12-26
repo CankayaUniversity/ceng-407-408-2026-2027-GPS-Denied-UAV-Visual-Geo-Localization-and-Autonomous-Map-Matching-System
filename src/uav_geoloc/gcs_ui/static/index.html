@@ -128,7 +128,9 @@
       max-width: 440px;
     }
 
-    #conn-hint { color: var(--muted); margin-left: 0; }
+    #connection-panel { display: grid; gap: 8px; }
+    .conn-note { font-size: 11px; color: var(--muted); }
+    a.conn-note { color: var(--cyan); }
 
     .tab-bar {
       display: flex;
@@ -745,7 +747,34 @@
       </div>
     </div>
 
-    <div class="source-bar hidden" id="connection-panel">
+    <div class="hidden" id="connection-panel">
+    <div class="source-bar" id="colab-bar">
+      <div class="source-group">
+        <label for="colab-gpu">Colab GPU</label>
+        <select id="colab-gpu">
+          <option value="T4">T4</option>
+          <option value="L4">L4</option>
+          <option value="A100">A100</option>
+        </select>
+      </div>
+      <label class="check-inline" for="colab-drive" title="Needed for UAV-VisLoc. Without it, data is pulled again in every session.">
+        <input id="colab-drive" type="checkbox" />
+        <span>Use Google Drive</span>
+      </label>
+      <div class="source-group hidden" id="colab-folder-group">
+        <label for="colab-folder">Shared folder</label>
+        <input id="colab-folder" type="text" autocomplete="off" spellcheck="false" placeholder="link, or empty for My Drive/uav-geoloc" style="width:250px;" />
+      </div>
+      <button id="btn-colab-start" class="btn-primary btn-compact" type="button">Start Colab</button>
+      <button id="btn-colab-stop" class="btn-secondary btn-compact" type="button" disabled>Stop Colab</button>
+      <span class="conn-note" id="colab-status" role="status">Uses compute units of your Colab account until it is stopped.</span>
+      <span class="source-group hidden" id="colab-approval">
+        <a id="colab-approval-link" class="conn-note" target="_blank" rel="noopener noreferrer">1. Allow access to Google Drive</a>
+        <button id="btn-colab-approved" class="btn-primary btn-compact" type="button">2. I have allowed it</button>
+      </span>
+      <span class="source-hint hidden" id="colab-error" role="alert"></span>
+    </div>
+    <div class="source-bar">
       <div class="source-group">
         <label for="conn-url">Colab address</label>
         <input id="conn-url" type="text" autocomplete="off" spellcheck="false" placeholder="address printed by the notebook" style="width:300px;" />
@@ -756,8 +785,9 @@
       </div>
       <button id="btn-conn-connect" class="btn-primary btn-compact" type="button">Connect</button>
       <button id="btn-conn-disconnect" class="btn-secondary btn-compact" type="button" disabled>Disconnect</button>
-      <span class="source-hint" id="conn-hint">Run notebooks/colab_runtime.ipynb on a Colab GPU. Its last cell prints both values.</span>
+      <span class="conn-note">For a backend started with notebooks/colab_runtime.ipynb. Its last cell prints both values.</span>
       <span class="source-hint hidden" id="conn-error" role="alert"></span>
+    </div>
     </div>
 
     <div class="source-bar">
@@ -2311,6 +2341,79 @@
       }
     }
 
+    const COLAB_BUSY = ["starting", "approval", "running", "stopping"];
+    let colabState = null;
+    let colabTimer = null;
+
+    function applyColab(info) {
+      const before = colabState;
+      colabState = info.state;
+      const busy = COLAB_BUSY.includes(info.state);
+      $("btn-colab-start").disabled = busy || !info.available;
+      $("btn-colab-stop").disabled = !busy || info.state === "stopping";
+      for (const id of ["colab-gpu", "colab-drive", "colab-folder"]) $(id).disabled = busy;
+      if (busy) {
+        $("btn-conn-connect").disabled = true;
+        $("btn-conn-disconnect").disabled = true;
+      } else if (COLAB_BUSY.includes(before)) {
+        fetchConnection();
+      }
+      if (info.drive_folder_configured) $("colab-folder").placeholder = "from your .env file";
+      if (info.state === "running") {
+        $("colab-status").textContent = `Colab is running. It stops by itself after ${info.idle_minutes} minutes without use.`;
+      } else if (busy) {
+        $("colab-status").textContent = `${info.step}...`;
+      } else {
+        $("colab-status").textContent = "Uses compute units of your Colab account until it is stopped.";
+      }
+      $("colab-approval").classList.toggle("hidden", info.state !== "approval");
+      if (info.approval_url) $("colab-approval-link").href = info.approval_url;
+      $("colab-error").textContent = info.error || "";
+      $("colab-error").classList.toggle("hidden", !info.error);
+
+      if (before === null) {
+        if (busy && info.state !== "running" || info.error) showConnectionPanel(true);
+      } else if (before !== info.state) {
+        // The active backend changed, and with it scene, sources and jobs.
+        const remote = Boolean(state.backend && state.backend.mode === "remote_colab");
+        if ((info.state === "running") !== remote && (info.state === "running" || !busy)) location.reload();
+      }
+    }
+
+    async function pollColab() {
+      clearTimeout(colabTimer);
+      let info = null;
+      try {
+        const resp = await fetch("/api/colab");
+        if (resp.ok) info = await resp.json();
+        else if (resp.status === 404) return;
+      } catch (_err) {
+        // The local server does not answer right now: try again.
+      }
+      if (info) applyColab(info);
+      const busy = COLAB_BUSY.includes(colabState);
+      clearTimeout(colabTimer);
+      colabTimer = setTimeout(pollColab, busy && colabState !== "running" ? 1500 : 15000);
+    }
+
+    async function controlColab(body) {
+      $("colab-error").classList.add("hidden");
+      try {
+        const resp = await fetch("/api/colab", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        applyColab(data);
+        pollColab();
+      } catch (err) {
+        $("colab-error").textContent = `Failed: ${err.message}`;
+        $("colab-error").classList.remove("hidden");
+      }
+    }
+
     function connectBackend() {
       const url = $("conn-url").value.trim();
       const token = $("conn-token").value.trim();
@@ -3017,6 +3120,7 @@
           $("map-hint").textContent = "Click anywhere on the map to run live localization";
           applyMapHeader(data.map, data.artifacts);
           await Promise.all([fetchBackendInfo(), fetchSources(), fetchConnection()]);
+          pollColab();
           await runLocalization(null, null);
           return;
         }
@@ -3027,6 +3131,7 @@
       // The page comes from a live server whose Colab session is gone: offer to reconnect.
       const conn = await fetchConnection();
       if (conn && conn.connected) {
+        pollColab();
         applyBackendBadge(null);
         $("badge-mode").innerHTML = "Mode: <strong>Colab session lost</strong>";
         showConnectionPanel(true);
@@ -3548,6 +3653,17 @@
     $("badge-backend").addEventListener("click", () => {
       showConnectionPanel($("connection-panel").classList.contains("hidden"));
     });
+    $("colab-drive").addEventListener("change", (ev) => {
+      $("colab-folder-group").classList.toggle("hidden", !ev.target.checked);
+    });
+    $("btn-colab-start").addEventListener("click", () => controlColab({
+      action: "start",
+      gpu: $("colab-gpu").value,
+      use_drive: $("colab-drive").checked,
+      drive_folder: $("colab-drive").checked ? $("colab-folder").value.trim() : "",
+    }));
+    $("btn-colab-approved").addEventListener("click", () => controlColab({ action: "confirm_drive" }));
+    $("btn-colab-stop").addEventListener("click", () => controlColab({ action: "stop" }));
     $("btn-conn-connect").addEventListener("click", connectBackend);
     $("conn-token").addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && !$("btn-conn-connect").disabled) connectBackend();

@@ -72,8 +72,8 @@ def resolve_drive_root(
 ) -> Path:
     """Find the project folder on the mounted Drive.
 
-    Order: ``explicit``; the shared folder with ``folder_id``, which needs a shortcut to it
-    anywhere in "My Drive"; the default folder in "My Drive".
+    Order: ``explicit``; the project folder in the shared folder with ``folder_id``, which needs a
+    shortcut to it anywhere in "My Drive"; the default folder in "My Drive".
     """
     if explicit is not None:
         if not explicit.is_dir():
@@ -85,14 +85,31 @@ def resolve_drive_root(
             raise ValueError("UAV_GEOLOC_DRIVE_FOLDER_ID must be the plain folder ID, not a link")
         shared = mount_point / ".shortcut-targets-by-id" / folder_id
         if shared.is_dir():
-            folders = [p for p in sorted(shared.iterdir()) if p.is_dir()]
-            if len(folders) == 1:
-                return folders[0]
+            return _project_folder(shared)
     if default.is_dir():
         return default
     raise FileNotFoundError(
         f"No project folder at {default}. Create it, add a shortcut to the shared folder to "
         "'My Drive', or pass --drive-root."
+    )
+
+
+def _project_folder(shared: Path) -> Path:
+    """Find the folder that holds ``data``: the shared folder itself, or one directly inside it.
+
+    Other folders are refused, because results and caches are written to the project folder.
+    """
+    tops = [p for p in sorted(shared.iterdir()) if p.is_dir()]
+    if len(tops) == 1:
+        top = tops[0]
+        if any((top / name).is_dir() for name in ("data", "uav_visloc", "swissimage")):
+            return top
+        inside = [p for p in sorted(top.iterdir()) if (p / "data").is_dir()]
+        if len(inside) == 1:
+            return inside[0]
+    raise FileNotFoundError(
+        "The shared Drive folder must contain a folder 'data', directly or in exactly one of its "
+        "folders. Share the project folder itself, or pass --drive-root."
     )
 
 

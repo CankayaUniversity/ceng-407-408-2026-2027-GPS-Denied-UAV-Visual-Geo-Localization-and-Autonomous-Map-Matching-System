@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,6 +16,7 @@ from uav_geoloc.gcs_ui.backends import (
     LocalBackend,
     RemoteHTTPBackend,
 )
+from uav_geoloc.gcs_ui.colab_runtime import ColabRuntime
 from uav_geoloc.gcs_ui.connection import BackendSwitch
 from uav_geoloc.gcs_ui.engine import GCSSceneEngine
 from uav_geoloc.gcs_ui.head2head import Head2HeadService
@@ -58,6 +60,7 @@ def dispatch_request(
     job_manager: SweepJobManager | None = None,
     head2head: Head2HeadService | None = None,
     switch: BackendSwitch | None = None,
+    colab: ColabRuntime | None = None,
 ) -> tuple[int, str, bytes]:
     """Route a GCS HTTP request to ``(status_code, content_type, body_bytes)``."""
     path = raw_path.split("?", 1)[0]
@@ -83,12 +86,13 @@ def dispatch_request(
     )
 
     try:
-        if path == "/api/connection" and switch is not None:
-            # Always answered here, so a lost remote backend can still be left.
+        # Always answered here, so a lost remote backend can still be left.
+        control = {"/api/connection": switch, "/api/colab": colab}.get(path)
+        if control is not None:
             if verb == "GET":
-                return _json_response(switch.describe())
+                return _json_response(control.describe())
             if verb == "POST":
-                return _json_response(switch.update(_parse_json_object(body)))
+                return _json_response(control.update(_parse_json_object(body)))
         if path.startswith("/api/tab3/"):
             return _dispatch_tab3(
                 verb,
@@ -272,6 +276,10 @@ class GCSHTTPServer(ThreadingHTTPServer):
             backend if backend is not None else LocalBackend(engine),  # type: ignore[arg-type]
             locked=auth_token is not None,
         )
+        self.colab = ColabRuntime(self.switch)
+        # On Colab, the time of the last request decides when the runtime ends.
+        activity_file = os.environ.get("UAV_GEOLOC_ACTIVITY_FILE")
+        self.activity_file = Path(activity_file) if activity_file else None
         self.engine: GCSSceneEngine | None = (
             self.backend.engine if isinstance(self.backend, LocalBackend) else engine
         )
@@ -280,6 +288,10 @@ class GCSHTTPServer(ThreadingHTTPServer):
         self.index_html = load_index_html()
         super().__init__(server_address, _GCSRequestHandler)
         self.switch.own_port = int(self.server_address[1])
+
+    def server_close(self) -> None:
+        super().server_close()
+        self.colab.close()
 
     @property
     def backend(self) -> ExecutionBackend:
@@ -308,6 +320,8 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
         """Answer 401 without reading the body if a token is required and not given."""
         token = self.server.auth_token
         if token is None or is_authorized(self.headers.get("Authorization"), token):
+            if self.server.activity_file is not None:
+                self.server.activity_file.touch()
             return False
         self.close_connection = True
         self._write(*_json_response({"error": "Missing or wrong bearer token"}, status=401))
@@ -325,6 +339,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             job_manager=self.server.job_manager,
             head2head=self.server.head2head,
             switch=self.server.switch,
+            colab=self.server.colab,
         )
         self._write(status, ctype, body)
 
@@ -332,7 +347,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
         if self._refuse_unauthorized():
             return
         if (
-            self.path.split("?", 1)[0] == "/api/connection"
+            self.path.split("?", 1)[0] in ("/api/connection", "/api/colab")
             and self.headers.get_content_type() != "application/json"
         ):
             # Other websites can only send this type after a CORS check, which never succeeds here.
@@ -351,6 +366,7 @@ class _GCSRequestHandler(BaseHTTPRequestHandler):
             job_manager=self.server.job_manager,
             head2head=self.server.head2head,
             switch=self.server.switch,
+            colab=self.server.colab,
         )
         self._sync_engine()
         self._write(status, ctype, body)

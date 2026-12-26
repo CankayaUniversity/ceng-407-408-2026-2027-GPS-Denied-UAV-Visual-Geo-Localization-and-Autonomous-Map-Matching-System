@@ -60,6 +60,15 @@ def test_drive_root_precedence(drive: Path, tmp_path: Path) -> None:
     assert serve.resolve_drive_root(None, "abc_-1", drive) == default  # no shortcut to it
     shared = drive / ".shortcut-targets-by-id" / "abc_-1" / "Team folder"
     shared.mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="folder 'data'"):
+        serve.resolve_drive_root(None, "abc_-1", drive)  # never write into any other folder
+    (shared / "Notes").mkdir()
+    (shared / "colab" / "data").mkdir(parents=True)
+    assert serve.resolve_drive_root(None, "abc_-1", drive) == shared / "colab"
+    (shared / "colab 2" / "data").mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="exactly one"):
+        serve.resolve_drive_root(None, "abc_-1", drive)
+    (shared / "data").mkdir()
     assert serve.resolve_drive_root(None, "abc_-1", drive) == shared
     assert serve.resolve_drive_root(tmp_path, "abc_-1", drive) == tmp_path
     with pytest.raises(FileNotFoundError):

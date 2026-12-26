@@ -224,6 +224,28 @@ about 40 MB per year. In the GUI, select the SWISSIMAGE source and then an area 
 
 The scenes, models and datasets run on Colab; the GUI runs on your machine and shows them.
 
+### With the Start Colab Button
+
+1. Once per computer: set up the Colab CLI with the
+   [`setup-colab-cli` skill](../.claude/skills/setup-colab-cli/SKILL.md). It needs Colab Pro or a positive
+   compute unit balance.
+2. Start the GUI, click the **Backend** badge at the top and press **Start Colab**. The panel shows each step
+   and connects by itself.
+3. Press **Stop Colab** when you are done. Until then the runtime uses compute units.
+
+- **Use Google Drive** is needed for UAV-VisLoc, and keeps pulled areas, tile features and results. Google asks
+  for access in every new runtime: open the link in the panel, allow it with the account of the Colab CLI, and
+  press the button next to it. Without Drive, everything is deleted with the runtime.
+- **Shared folder:** the link or ID of the team folder, or `UAV_GEOLOC_DRIVE_FOLDER_ID` in your local `.env`. Add a
+  shortcut to it to "My Drive" first. The folder `data` must be in it, or in exactly one of its folders. Results and
+  caches are written next to `data`.
+- **When it ends:** with Stop Colab, when you close the GUI server with Ctrl+C, or after 60 minutes without a
+  request. If the GUI crashed, the next start uses the same runtime again.
+- **Another branch:** set `UAV_GEOLOC_COLAB_REF`. Colab gets `main` from GitHub, not your local changes.
+- **Another WSL distribution** than `Ubuntu`: set `UAV_GEOLOC_WSL_DISTRO`.
+
+### With the Notebook
+
 1. Open `notebooks/colab_runtime.ipynb` in Colab, choose a GPU runtime and run the cells. The last cell
    calls `scripts/colab_serve.py` and prints two lines:
 
