@@ -1,10 +1,11 @@
-"""JSON serialization schema and pure-Python PNG encoding for the GCS web viewer."""
+"""JSON serialization schema and image encoding for the GCS web viewer."""
 
 from __future__ import annotations
 
 import base64
 import json
 import struct
+import warnings
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,8 @@ from typing import Any, Literal
 import numpy as np
 
 LocalizationStatus = Literal["ok", "no reliable position found"]
+
+_JPEG_QUALITY = 85
 
 
 def encode_png_bytes(image: np.ndarray) -> bytes:
@@ -42,17 +45,49 @@ def encode_png_bytes(image: np.ndarray) -> bytes:
 
 def encode_png_data_url(image: np.ndarray, *, max_side: int | None = None) -> str:
     """Encode an ``HxWx3`` uint8 image as a ``data:image/png;base64,...`` URI."""
-    arr = np.ascontiguousarray(image, dtype=np.uint8)
-    if max_side is not None and max(arr.shape[:2]) > max_side:
-        h, w = arr.shape[:2]
-        scale = max_side / max(h, w)
-        new_h = max(1, round(h * scale))
-        new_w = max(1, round(w * scale))
-        row_idx = np.linspace(0, h - 1, new_h).astype(int)
-        col_idx = np.linspace(0, w - 1, new_w).astype(int)
-        arr = arr[np.ix_(row_idx, col_idx)]
-    b64 = base64.b64encode(encode_png_bytes(arr)).decode("ascii")
+    b64 = base64.b64encode(encode_png_bytes(_limit_side(image, max_side))).decode("ascii")
     return f"data:image/png;base64,{b64}"
+
+
+def encode_jpeg_data_url(image: np.ndarray, *, max_side: int | None = None) -> str:
+    """Encode an ``HxWx3`` uint8 image as a ``data:image/jpeg;base64,...`` URI.
+
+    For pictures that are only displayed. They are several times smaller than PNG, which matters
+    because the tunnel to a Colab backend is slow. Uses GDAL, so no imaging package is needed.
+    """
+    from rasterio.errors import NotGeoreferencedWarning
+    from rasterio.io import MemoryFile
+
+    arr = _limit_side(image, max_side)
+    if arr.ndim != 3 or arr.shape[2] != 3:
+        raise ValueError("image must have shape (H, W, 3)")
+    height, width = arr.shape[:2]
+    with warnings.catch_warnings(), MemoryFile() as memory:
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        with memory.open(
+            driver="JPEG",
+            height=height,
+            width=width,
+            count=3,
+            dtype="uint8",
+            photometric="YCBCR",
+            QUALITY=_JPEG_QUALITY,
+        ) as dst:
+            dst.write(np.moveaxis(arr, -1, 0))
+        b64 = base64.b64encode(memory.read()).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}"
+
+
+def _limit_side(image: np.ndarray, max_side: int | None) -> np.ndarray:
+    """Shrink an image whose longer side is above ``max_side``, by picking pixels."""
+    arr = np.ascontiguousarray(image, dtype=np.uint8)
+    if max_side is None or max(arr.shape[:2]) <= max_side:
+        return arr
+    h, w = arr.shape[:2]
+    scale = max_side / max(h, w)
+    row_idx = np.linspace(0, h - 1, max(1, round(h * scale))).astype(int)
+    col_idx = np.linspace(0, w - 1, max(1, round(w * scale))).astype(int)
+    return arr[np.ix_(row_idx, col_idx)]
 
 
 def shrink_map(image: np.ndarray, *, max_width: int = 1000, max_height: int = 4000) -> np.ndarray:

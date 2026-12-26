@@ -303,7 +303,7 @@ def test_upgraded_localize_tilt_blur_awgn_expand_strip_and_stages() -> None:
     labels = [step.label for step in loc.perturbation_strip]
     assert labels == ["Raw", "Tilt/Blur", "Noise/AWGN", "North-Aligned & Scaled", "Top-1 Tile"]
     for step in loc.perturbation_strip:
-        assert step.image_data_url.startswith("data:image/png;base64,")
+        assert step.image_data_url.startswith("data:image/jpeg;base64,")
 
     assert loc.stage3 is not None
     assert loc.stage3["matcher"] == "stub"

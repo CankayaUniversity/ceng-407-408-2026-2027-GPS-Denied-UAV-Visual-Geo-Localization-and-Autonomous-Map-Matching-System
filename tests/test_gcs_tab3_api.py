@@ -31,7 +31,7 @@ from uav_geoloc.gcs_ui import (
     RemoteHTTPBackend,
     SweepJobManager,
     dispatch_request,
-    encode_png_data_url,
+    encode_jpeg_data_url,
     head2head,
     make_offline_stub_extractor,
 )
@@ -148,7 +148,7 @@ def test_shared_query_is_the_frame_tab_1_shows(
 ) -> None:
     shared = make_shared_query(engine, {"seed": 5, "frame_size": 224, **extra})
     tab1 = engine.localize_at(seed=5, descriptor="gem", **extra)
-    assert encode_png_data_url(shared.image, max_side=224) == tab1.query
+    assert encode_jpeg_data_url(shared.image, max_side=224) == tab1.query
     assert (shared.sample.x, shared.sample.y) == tab1.ground_truth_xy
     assert shared.sample.heading_deg == tab1.ground_truth_heading_deg
     assert shared.prior_xy == tab1.prior_xy

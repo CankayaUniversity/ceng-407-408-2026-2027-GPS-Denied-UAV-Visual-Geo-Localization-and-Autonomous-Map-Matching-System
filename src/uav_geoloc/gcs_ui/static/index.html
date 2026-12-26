@@ -748,7 +748,7 @@
         <span class="badge">Model: <strong id="badge-model">&mdash;</strong></span>
         <button class="badge" id="badge-backend" type="button" aria-expanded="false" aria-controls="connection-panel" title="Connect to Colab">Backend: <strong>Detecting...</strong></button>
         <span class="badge" id="badge-mode">Mode: <strong>detecting...</strong></span>
-        <span class="badge" id="badge-latency">Latency: <strong id="status-latency">&mdash;</strong></span>
+        <span class="badge" id="badge-latency" title="Computing time of the backend, and the total wait including the transfer of the pictures">Latency: <strong id="status-latency">&mdash;</strong></span>
       </div>
     </div>
 
@@ -2194,10 +2194,16 @@
       $("legend-radius").textContent = calibrated ? "90% Error Circle" : "Preview radius (not calibrated)";
     }
 
-    function renderResult(res) {
+    // The backend's computing time, and how long the user waited in total if that is known.
+    function latencyText(computingMs, waitedMs) {
+      const computing = `${Number(computingMs || 0).toFixed(1)} ms`;
+      return waitedMs === undefined ? computing : `${computing} (${(waitedMs / 1000).toFixed(1)} s with transfer)`;
+    }
+
+    function renderResult(res, waitedMs) {
       showRadiusLabels(res);
       $("localize-error").classList.add("hidden");
-      $("status-latency").textContent = `${Number(res.elapsed_ms || 0).toFixed(1)} ms`;
+      $("status-latency").textContent = latencyText(res.elapsed_ms, waitedMs);
 
       $("kpi-err").textContent = res.horizontal_error_m !== null && res.horizontal_error_m !== undefined
         ? `${res.horizontal_error_m.toFixed(1)} m` : "Rejected";
@@ -2386,6 +2392,7 @@
 
       try {
         const body = collectInspectorParams(point, heading);
+        const started = performance.now();
         const resp = await fetch("/api/localize", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2394,7 +2401,7 @@
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || "Localization request failed");
         trackLastFix(data, body);
-        renderResult(data);
+        renderResult(data, performance.now() - started);
       } catch (err) {
         $("localize-error").textContent = `ERROR: ${err.message}`;
         $("localize-error").classList.remove("hidden");
