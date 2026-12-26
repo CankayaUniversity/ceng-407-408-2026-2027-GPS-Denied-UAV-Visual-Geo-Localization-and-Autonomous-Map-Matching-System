@@ -2651,12 +2651,18 @@
       return (src && src.areas) || [];
     }
 
+    // Without a map file on the server, the first choice is an area that is downloaded.
+    function swissAreaOptions(src, split) {
+      const ids = ((src && src.areas) || []).filter((a) => a.split === split).map((a) => [a.id, a.id]);
+      const local = src && src.local_file === false ? [] : [["", "Local file"]];
+      return [...local, ...ids, ["position", "By position"]];
+    }
+
     function updateSwissAreas() {
       const sel = $("ctrl-swiss-area");
       const cur = sel.value;
       const split = $("ctrl-source-split").value;
-      const ids = swissAreas().filter((a) => a.split === split).map((a) => [a.id, a.id]);
-      const options = [["", "Local file"], ...ids, ["position", "By position"]];
+      const options = swissAreaOptions(state.sources.find((s) => s.id === "swissimage"), split);
       sel.innerHTML = "";
       for (const [value, label] of options) {
         const opt = document.createElement("option");
@@ -2664,7 +2670,7 @@
         opt.textContent = label;
         sel.appendChild(opt);
       }
-      sel.value = options.some(([value]) => value === cur) ? cur : "";
+      sel.value = options.some(([value]) => value === cur) ? cur : options[0][0];
       updateSwissFields();
     }
 
