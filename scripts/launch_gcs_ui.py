@@ -134,6 +134,7 @@ def main() -> None:
             data_dir=paths.data_dir,
             artifacts_dir=paths.artifacts_dir,
             cache_dir=paths.cache_dir,
+            map_cache_dir=paths.map_cache_dir,
         )
         backend = LocalBackend(engine, registry=registry, allow_test=args.allow_test)
         server = create_gcs_server(
