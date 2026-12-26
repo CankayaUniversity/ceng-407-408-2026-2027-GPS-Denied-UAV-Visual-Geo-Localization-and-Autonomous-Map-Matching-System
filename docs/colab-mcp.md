@@ -269,10 +269,12 @@ The scenes, models and datasets run on Colab; the GUI runs on your machine and s
 What the script does:
 
 - **Project folder:** `--drive-root`, or the shared folder with `UAV_GEOLOC_DRIVE_FOLDER_ID` (add a
-  shortcut to it to "My Drive"), or `MyDrive/uav-geoloc`. If UAV-VisLoc is stored somewhere else on
+  shortcut to it to "My Drive"). Only without that ID, `MyDrive/uav-geoloc`: with an ID that is not
+  found, the start fails, so nothing is ever saved to another folder. If UAV-VisLoc is stored somewhere else on
   your Drive, add a shortcut to it inside `uav-geoloc/data/`.
 - **Data:** `dev` and `val` regions are linked, never `test`. SWISSIMAGE areas, tile features, model
-  weights and results are saved on Drive, so the next session reuses them.
+  weights and results are saved in the project folder on Drive, so the next session reuses them.
+  Uncompressed copies of maps stay on the runtime's own disk and disappear with it.
 - **Access:** every request needs the token. To keep one token between sessions, put
   `UAV_GEOLOC_COLAB_TOKEN` (at least 16 characters) into the `.env` on Drive. Otherwise a new one is
   made each time. The address always changes. Anyone with both can use your session, so do not share
