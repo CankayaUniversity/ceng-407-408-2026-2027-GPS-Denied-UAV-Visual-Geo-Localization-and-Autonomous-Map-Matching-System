@@ -148,7 +148,7 @@ def test_gcs_http_dispatch_endpoints_and_artifacts(tmp_path: Path) -> None:
     status, ctype, html_bytes = dispatch_request(engine, "GET", "/")
     assert status == 200
     assert "text/html" in ctype
-    assert "GCS Workbench" in html_bytes.decode("utf-8")
+    assert "Project Demo" in html_bytes.decode("utf-8")
 
     status, _, state_bytes = dispatch_request(engine, "GET", "/api/state")
     assert status == 200

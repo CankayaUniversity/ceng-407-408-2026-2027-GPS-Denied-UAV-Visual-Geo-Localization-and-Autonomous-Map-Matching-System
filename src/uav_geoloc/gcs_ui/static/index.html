@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>UAV Visual Geo-Localization — GCS Workbench</title>
+  <title>UAV Visual Geo-Localization - Project Demo</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -710,7 +710,7 @@
     <div class="header-top">
       <div class="brand">
         <span class="dot-live" id="status-dot"></span>
-        <span>UAV Visual Geo-Localization &mdash; GCS Workbench</span>
+        <span>UAV Visual Geo-Localization - Project Demo</span>
       </div>
       <div class="badges">
         <span class="badge">Map: <strong id="badge-map">loading...</strong></span>
@@ -847,7 +847,7 @@
     <div id="lost-files-warning" class="status-banner rejected hidden" role="status"></div>
   </header>
 
-  <nav class="tab-bar" role="tablist" aria-label="GCS Workbench Views">
+  <nav class="tab-bar" role="tablist" aria-label="Views">
     <button id="tab-inspector" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-inspector">
       Single-Query Inspector
     </button>
@@ -1187,6 +1187,7 @@
     </section>
 
     <section id="panel-sweep" class="tab-panel" role="tabpanel" aria-labelledby="tab-sweep">
+      <p class="hint" style="margin-bottom:12px;">A batch sweep only runs the tile search (Stage 2) on the loaded scene: for each test image, it finds the most similar map tile and answers with the centre of that tile. Re-ranking (Stage 3) and pose estimation (Stage 4) are not included. To test the full pipeline on many images, use Paired Batch Comparison in the Head-to-Head Comparison tab.</p>
       <div class="sweep-grid">
         <div class="panel">
           <div class="panel-title">
@@ -1250,7 +1251,7 @@
 
         <div class="panel span-2">
           <div class="panel-title">
-            <span>Batch Sweep Results (Recall, Threshold Success &amp; Wilson 95% CIs)</span>
+            <span>Batch Sweep Results</span>
             <span id="sweep-summary-meta">&mdash;</span>
           </div>
           <div style="overflow-x:auto;">
@@ -1464,7 +1465,7 @@
         <div class="panel span-2">
           <div class="panel-title">
             <span>Shared Query</span>
-            <span id="h2h-query-meta">Both methods get exactly the same frame</span>
+            <span id="h2h-query-meta"></span>
           </div>
           <div class="btn-row">
             <button id="btn-h2h-random" class="btn-primary" type="button">Random UAV Frame</button>
@@ -3606,7 +3607,7 @@
         $(`h2h-svg-${side}`).innerHTML = "";
       }
       for (const id of ["h2h-img-original", "h2h-img-manipulated"]) $(id).removeAttribute("src");
-      $("h2h-query-meta").textContent = "Both methods get exactly the same frame";
+      $("h2h-query-meta").textContent = "";
       $("h2h-score-tbody").innerHTML = `<tr><td colspan="4" class="hint">Click the map or run a random frame.</td></tr>`;
       $("h2h-stub-note").classList.add("hidden");
       showClickNote("h2h-click-note", null);
