@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -216,6 +217,11 @@ def dispatch_request(
     except ImportError as exc:
         # An optional matcher package is missing. The message says how to install it.
         return _json_response({"error": str(exc)}, status=HTTPStatus.NOT_IMPLEMENTED)
+    except Exception as exc:  # e.g. CUDA out of memory, which would only close the connection
+        traceback.print_exc()
+        return _json_response(
+            {"error": f"{type(exc).__name__}: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+        )
 
 
 def _submit_scene_load(

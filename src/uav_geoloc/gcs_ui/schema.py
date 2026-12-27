@@ -321,6 +321,7 @@ class MapMetadataPayload:
     descriptors: tuple[str, ...]
     model_name: str
     image_data_url: str
+    real_photos: bool = False  # queries are recorded UAV photos, not crops of the map
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -336,6 +337,7 @@ class MapMetadataPayload:
             "descriptors": list(self.descriptors),
             "model_name": self.model_name,
             "image_data_url": self.image_data_url,
+            "real_photos": self.real_photos,
         }
 
     @classmethod
@@ -363,6 +365,7 @@ class MapMetadataPayload:
             descriptors=tuple(str(d) for d in data.get("descriptors", [])),
             model_name=str(data.get("model_name", "dinov2_vits14")),
             image_data_url=str(data.get("image_data_url", "")),
+            real_photos=bool(data.get("real_photos", False)),
         )
 
 
