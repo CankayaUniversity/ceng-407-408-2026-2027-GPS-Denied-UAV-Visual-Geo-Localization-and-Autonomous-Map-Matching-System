@@ -22,6 +22,7 @@ from uav_geoloc.gcs_ui import (
     make_offline_stub_extractor,
 )
 from uav_geoloc.gcs_ui import engine as engine_module
+from uav_geoloc.gcs_ui.head2head import HybridBaselineRouter
 from uav_geoloc.gcs_ui.jobs import SweepJobManager
 from uav_geoloc.matching import LoFTRMatcher, SuperPointLightGlueMatcher
 
@@ -198,5 +199,8 @@ def test_head_to_head_uses_the_matchers_of_the_inspector(monkeypatch: pytest.Mon
     engine_module.shared_matcher(Dense)  # as the inspector does
     engine = GCSSceneEngine.from_synthetic(map_size=300, extractor=make_offline_stub_extractor())
     for descriptor in ("cls", "gem"):  # each choice of options builds a new pipeline
-        head2head._ours_for_scene(engine, descriptor, "superpoint_lightglue", "roma", None)
-    assert sorted(loaded) == ["dense", "local"]
+        ours = head2head._ours_for_scene(engine, descriptor, "superpoint_lightglue", "roma", None)
+        # Loading can take minutes, so the request that starts a comparison must not wait for it.
+        assert loaded == (["dense"] if descriptor == "cls" else ["dense", "local"])
+        ours._pipeline(HybridBaselineRouter().reference(engine), None)
+    assert loaded == ["dense", "local"]

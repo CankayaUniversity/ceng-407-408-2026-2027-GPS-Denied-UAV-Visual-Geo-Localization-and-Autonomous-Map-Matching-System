@@ -261,13 +261,14 @@ def _dispatch_tab3(
         return _json_response(
             {"error": f"Invalid JSON payload: {exc}"}, status=HTTPStatus.BAD_REQUEST
         )
-    status = HTTPStatus.ACCEPTED if route == "sweep" else HTTPStatus.OK
     if isinstance(backend, RemoteHTTPBackend):
         payload = backend.forward(verb, path, parsed if verb == "POST" else None)
-        return _json_response(payload, status=status)
-    if engine is None:
+    elif engine is None:
         raise ValueError("The comparison tab needs a loaded scene")
-    return _json_response(service.handle(route, parsed, engine, manager), status=status)
+    else:
+        payload = service.handle(route, parsed, engine, manager)
+    queued = verb == "POST" and "job_id" in payload
+    return _json_response(payload, status=HTTPStatus.ACCEPTED if queued else HTTPStatus.OK)
 
 
 _MAX_DISCARDED_BYTES = 1_000_000

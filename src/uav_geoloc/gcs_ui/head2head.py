@@ -73,6 +73,7 @@ from uav_geoloc.gcs_ui.jobs import (
     export_experiment_config,
 )
 from uav_geoloc.gcs_ui.schema import encode_jpeg_data_url
+from uav_geoloc.gcs_ui.steps import report_step
 from uav_geoloc.matching import LocalMatcher
 from uav_geoloc.perturbations import (
     apply_gaussian_blur,
@@ -521,12 +522,6 @@ def _ours_for_scene(
     engine: GCSSceneEngine, descriptor: str, local: str, dense: str, calibration: str | None
 ) -> OursCascadedBaseline:
     """Build our pipeline on the scene's extractor and tile index, which are already loaded."""
-    local_matcher: LocalMatcher = (
-        _OfflineStubLocalMatcher() if local == "stub" else shared_matcher(LOCAL_MATCHERS[local])
-    )
-    dense_matcher: DenseMatcher = (
-        _OfflineStubDenseMatcher() if dense == "stub" else shared_matcher(DENSE_MATCHERS[dense])
-    )
     artifact = _load_calibration(engine, str(calibration)) if calibration is not None else None
     estimator = ConfidenceEstimator(
         artifact
@@ -535,6 +530,13 @@ def _ours_for_scene(
     )
 
     def factory(reference: BaselineMap, radius_m: float | None) -> LocalizationPipeline:
+        # Loaded at the first frame and not before: this can take minutes.
+        local_matcher: LocalMatcher = (
+            _OfflineStubLocalMatcher() if local == "stub" else shared_matcher(LOCAL_MATCHERS[local])
+        )
+        dense_matcher: DenseMatcher = (
+            _OfflineStubDenseMatcher() if dense == "stub" else shared_matcher(DENSE_MATCHERS[dense])
+        )
         return LocalizationPipeline(
             reference.image,
             reference.transform,
@@ -707,7 +709,7 @@ class Head2HeadService:
         if route == "colab":
             return self.colab(params, engine)
         if route == "compare":
-            return self.compare(params, engine)
+            return self.compare(params, engine, manager)
         if route == "sweep":
             return self.sweep(params, engine, manager)
         if route == "export-colab":
@@ -769,34 +771,60 @@ class Head2HeadService:
         if not self._busy.acquire(blocking=False):
             raise _conflict("Another comparison is still running. Try again when it has finished.")
 
-    def compare(self, params: Mapping[str, Any], engine: GCSSceneEngine) -> dict[str, Any]:
-        """Run both methods on one identical frame."""
+    def compare(
+        self,
+        params: Mapping[str, Any],
+        engine: GCSSceneEngine,
+        manager: SweepJobManager | None = None,
+    ) -> dict[str, Any]:
+        """Run both methods on one identical frame, as a job if ``async`` is set."""
         self._acquire()
         try:
-            method_a, method_b = self._routes(params, engine)
+            methods = self._routes(params, engine)
             shared = make_shared_query(engine, params)
-            query = BaselineQuery(
-                image=shared.image,
-                heading_deg=shared.telemetry_heading_deg,
-                altitude_m=shared.telemetry_altitude_m,
-                fov_deg=engine.fov_deg,
-                map=self.router.reference(engine),
-                prior_xy=shared.prior_xy,
-                search_radius_m=shared.search_radius_m,
-                seed=shared.seed,
-            )
-            results = []
-            for method in (method_a, method_b):
-                if shared.packet_dropped:
-                    prediction = BaselinePrediction(
-                        method.spec.id, "rejected", 0.0, message="frame lost in transmission"
-                    )
-                else:
-                    seed_torch(shared.seed, 0)
-                    prediction = method.adapter.localize(query)
-                results.append(_method_result(method, prediction, shared))
-        finally:
+            reference = self.router.reference(engine)
+
+            def run(_: Any = None) -> dict[str, Any]:
+                try:
+                    return self._run_compare(methods, engine, reference, shared)
+                finally:
+                    self._busy.release()
+
+            if params.get("async") is True and manager is not None:
+                return manager.submit_custom(run)
+        except BaseException:
             self._busy.release()
+            raise
+        return run()
+
+    def _run_compare(
+        self,
+        methods: tuple[RoutedBaseline, RoutedBaseline],
+        engine: GCSSceneEngine,
+        reference: BaselineMap,
+        shared: SharedQuery,
+    ) -> dict[str, Any]:
+        query = BaselineQuery(
+            image=shared.image,
+            heading_deg=shared.telemetry_heading_deg,
+            altitude_m=shared.telemetry_altitude_m,
+            fov_deg=engine.fov_deg,
+            map=reference,
+            prior_xy=shared.prior_xy,
+            search_radius_m=shared.search_radius_m,
+            seed=shared.seed,
+        )
+        results = []
+        for i, method in enumerate(methods, start=1):
+            report_step(f"Running {method.spec.name} ({i} of 2)")
+            if shared.packet_dropped:
+                prediction = BaselinePrediction(
+                    method.spec.id, "rejected", 0.0, message="frame lost in transmission"
+                )
+            else:
+                seed_torch(shared.seed, 0)
+                prediction = method.adapter.localize(query)
+            results.append(_method_result(method, prediction, shared))
         sample = shared.sample
         payload: dict[str, Any] = _json_safe(
             {

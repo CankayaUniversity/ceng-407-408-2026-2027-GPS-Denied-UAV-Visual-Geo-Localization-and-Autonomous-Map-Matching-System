@@ -961,3 +961,35 @@ def test_result_cards_offer_a_download_and_say_that_nothing_is_saved() -> None:
         assert f'$("{button}").disabled = false;' in html
         assert f'$("{button}").addEventListener("click"' in html
     assert html.count("Results are not saved") == 2
+
+
+def test_page_waits_for_a_comparison_job(tmp_path: Path) -> None:
+    page = page_html()
+    start = page.index("    async function h2hJobResult(")
+    source = page[start : page.index("\n    }\n", start) + 7]
+    body = """
+      const setTimeout = (run) => run();
+      const answers = [
+        { status: "running", step: "Running SIFT (1 of 2)" },
+        { status: "completed", result: 7 },
+      ];
+      const paths = [];
+      const h2hRequest = async (path) => { paths.push(path); return answers.shift(); };
+      (async () => {
+        const steps = [];
+        const show = (job) => steps.push(job.step || "");
+        const done = await h2hJobResult({ job_id: "a b", status: "queued" }, show);
+        const failed = await h2hJobResult({ status: "failed", error: "No memory" }, show)
+          .catch((err) => err.message);
+        // An older backend answers with the result itself.
+        const old = await h2hJobResult({ query_meta: {} }, show);
+        console.log(JSON.stringify([done, steps, paths[0], failed, old]));
+      })();
+    """
+    done, steps, path, failed, old = run_page_functions(tmp_path, (), source + body)
+    assert done == 7
+    assert steps == ["", "Running SIFT (1 of 2)"]
+    assert path == "/api/jobs/a%20b"
+    assert failed == "No memory"
+    assert old == {"query_meta": {}}
+    assert 'h2hRequest("/api/tab3/compare", { ...body, async: true })' in page
