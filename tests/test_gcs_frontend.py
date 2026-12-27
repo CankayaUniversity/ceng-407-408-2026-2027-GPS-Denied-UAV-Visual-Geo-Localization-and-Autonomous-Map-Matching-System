@@ -891,3 +891,35 @@ def test_page_has_simple_titles_and_explains_the_sweep() -> None:
     note = panel[: panel.index('<div class="panel">')]
     assert "only runs the tile search (Stage 2)" in note
     assert "Paired Batch Comparison" in note
+
+
+def test_sweep_results_name_their_scene(tmp_path: Path) -> None:
+    body = """
+      const result = { scene: "zurich", num_frames: 20, seed: 4 };
+      const state = { lastSweepResult: null, map: { name: "zurich" } };
+      const texts = [];
+      const show = () => {
+        showSweepScene();
+        texts.push($("sweep-summary-meta").textContent.replaceAll("·", "-"));
+      };
+      show();
+      state.lastSweepResult = result;
+      show();
+      state.map = { name: "bern" };
+      show();
+      console.log(JSON.stringify(texts));
+    """
+    before, same, other = run_page_functions(tmp_path, ("showSweepScene",), body)
+    assert before == ""
+    assert same == "Scene: zurich - 20 frames - seed 4"
+    assert other == same + " - NOT the scene that is loaded now"
+
+
+def test_export_sends_the_selected_scene_settings() -> None:
+    html = page_html()
+    export = html[html.index("async function exportConfig()") :]
+    payload = export[: export.index("fetch(")]
+    # The seed of a synthetic map comes after the sweep's seed, because it decides the map.
+    assert payload.index("seed: Number") < payload.index("...collectSceneParams()")
+    assert "data.notes" in export
+    assert "current Inspector and Sweep settings" not in html
