@@ -30,7 +30,7 @@ Method = Literal["sift", "orb"]
 # on the pixel grid of each smaller image that SIFT makes, and finds the same features.
 SIFT_BLOCK_PX = 2048
 SIFT_MARGIN_PX = 256
-MATCH_LIMIT = 200_000  # map features per call: OpenCV refuses 2**18 or more
+MATCH_LIMIT = 32_768  # map features per step, to limit the memory
 
 SIFT_SPEC = BaselineSpec(
     id="classical_sift",
@@ -93,6 +93,62 @@ def _map_window(query: BaselineQuery) -> tuple[int, int, int, int]:
         min(width, math.ceil(col + reach)),
         min(height, math.ceil(row + reach)),
     )
+
+
+def _two_nearest(
+    query_desc: np.ndarray, map_desc: np.ndarray, method: Method
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the distances of the two nearest map features, and the index of the nearest one."""
+    import torch
+
+    if torch.cuda.is_available():
+        return _two_nearest_torch(query_desc, map_desc, method, "cuda")
+    if method == "orb":  # faster than PyTorch on a CPU, unlike for SIFT
+        return _two_nearest_bits(query_desc, map_desc)
+    return _two_nearest_torch(query_desc, map_desc, method, "cpu")
+
+
+def _two_nearest_bits(
+    query_desc: np.ndarray, map_desc: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    import cv2
+
+    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+    nearest: list[list[tuple[float, int]]] = [[] for _ in range(len(query_desc))]
+    for start in range(0, len(map_desc), MATCH_LIMIT):
+        part = map_desc[start : start + MATCH_LIMIT]
+        for best, found in zip(nearest, matcher.knnMatch(query_desc, part, k=2), strict=True):
+            best.extend((m.distance, m.trainIdx + start) for m in found)
+    pairs = np.array([sorted(best)[:2] for best in nearest])  # (N, 2, distance and index)
+    return pairs[:, :, 0], pairs[:, 0, 1].astype(np.int64)
+
+
+def _two_nearest_torch(
+    query_desc: np.ndarray, map_desc: np.ndarray, method: Method, device: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Exact, like ``cv2.BFMatcher``: SIFT values are whole numbers up to 255, so every squared
+    distance stays below 2**24 and has no rounding error in float32. For ORB, the squared distance
+    between bits is the Hamming distance.
+    """
+    import torch
+
+    def load(descriptors: np.ndarray) -> torch.Tensor:
+        values = np.unpackbits(descriptors, axis=1) if method == "orb" else descriptors
+        return torch.from_numpy(values).to(device, torch.float32)
+
+    query = load(query_desc)
+    query_squares = (query * query).sum(dim=1, keepdim=True)
+    distances, indices = [], []
+    for start in range(0, len(map_desc), MATCH_LIMIT):
+        part = load(map_desc[start : start + MATCH_LIMIT])
+        squares = query_squares + (part * part).sum(dim=1) - 2.0 * (query @ part.T)
+        found = torch.topk(squares, min(2, len(part)), dim=1, largest=False)
+        distances.append(found.values)
+        indices.append(found.indices + start)
+    best = torch.topk(torch.cat(distances, dim=1), 2, dim=1, largest=False)
+    nearest = torch.cat(indices, dim=1).gather(1, best.indices[:, :1])[:, 0]
+    values = best.values.cpu().numpy()
+    return (values if method == "orb" else np.sqrt(values)), nearest.cpu().numpy()
 
 
 class ClassicalBaseline:
@@ -176,23 +232,12 @@ class ClassicalBaseline:
     def _match(
         self, query_desc: np.ndarray | None, map_desc: np.ndarray | None
     ) -> list[tuple[int, int]]:
-        import cv2
-
         if query_desc is None or map_desc is None or len(map_desc) < 2:
             return []
-        norm = cv2.NORM_L2 if self._method == "sift" else cv2.NORM_HAMMING
-        matcher = cv2.BFMatcher(norm)
-        nearest: list[list[tuple[float, int]]] = [[] for _ in range(len(query_desc))]
-        for start in range(0, len(map_desc), MATCH_LIMIT):
-            part = map_desc[start : start + MATCH_LIMIT]
-            for best, found in zip(nearest, matcher.knnMatch(query_desc, part, k=2), strict=True):
-                best.extend((m.distance, m.trainIdx + start) for m in found)
-        matches = []
-        for i, best in enumerate(nearest):
-            first, second = sorted(best)[:2]
-            if first[0] < self._config.ratio * second[0]:
-                matches.append((i, first[1]))
-        return matches
+        distances, nearest = _two_nearest(query_desc, map_desc, self._method)
+        first, second = distances.astype(np.float64).T
+        good = np.flatnonzero(first < self._config.ratio * second)
+        return [(int(i), int(nearest[i])) for i in good]
 
     def localize(self, query: BaselineQuery) -> BaselinePrediction:
         import cv2

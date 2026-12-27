@@ -437,3 +437,28 @@ def test_matching_works_with_more_features_than_opencv_accepts(
     assert baseline._match(query, twice) == expected[1:]
     monkeypatch.undo()
     assert baseline._match(query, np.resize(many, (2**18, size))) == []
+
+
+@pytest.mark.parametrize("method", ["sift", "orb"])
+def test_nearest_features_are_exactly_those_of_opencv(method: Any) -> None:
+    cv2 = pytest.importorskip("cv2")
+    image = make_world(500, 1)
+    baseline = ClassicalBaseline(method)
+    _, features, _ = baseline._detect(image, 3000)
+    assert features is not None
+    # The largest possible distance: an exact result needs whole numbers up to 2**24.
+    extreme = np.zeros((2, features.shape[1]), dtype=features.dtype)
+    extreme[1] = 255
+    query = np.concatenate([features[::7], extreme])
+    known = np.concatenate([features[1::2], extreme[:1]])
+    norm = cv2.NORM_L2 if method == "sift" else cv2.NORM_HAMMING
+    expected = cv2.BFMatcher(norm).knnMatch(query, known, k=2)
+
+    for distances, nearest in (
+        classical._two_nearest_torch(query, known, method, "cpu"),
+        classical._two_nearest(query, known, method),
+    ):
+        assert distances.tolist() == [[m.distance for m in pair] for pair in expected]
+        for row, pair in enumerate(expected):
+            if pair[0].distance < pair[1].distance:  # otherwise both are equally near
+                assert nearest[row] == pair[0].trainIdx
