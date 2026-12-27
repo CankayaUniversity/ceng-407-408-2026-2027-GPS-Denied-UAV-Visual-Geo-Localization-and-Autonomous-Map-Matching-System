@@ -800,3 +800,54 @@ def test_sweep_cards_have_plain_titles() -> None:
     title = html.index("<span>Paired Run Comparison</span>")
     intro = html.index("Compares with McNemar, Wilcoxon, Holm and TOST tests.")
     assert title < intro < html.index('id="compare-run-a"')
+
+
+def test_comparison_methods_say_where_they_run(tmp_path: Path) -> None:
+    def label(status: str, has_adapter: bool, on_colab: bool) -> list[Any]:
+        method = json.dumps({"status": status, "has_adapter": has_adapter, "hint": "Server hint"})
+        body = f"""
+          const m = h2hDescribeMethod({method}, {json.dumps(on_colab)});
+          console.log(JSON.stringify([m.label, m.hint, m.ready]));
+        """
+        return list(run_page_functions(tmp_path, ("h2hDescribeMethod",), body))
+
+    assert label("local_ready", True, False) == ["LOCAL READY", "Server hint", True]
+    assert label("local_ready", True, True) == [
+        "COLAB READY",
+        "Runs on the connected Colab backend",
+        True,
+    ]
+    for on_colab in (False, True):
+        # Without an adapter, a method cannot run anywhere, so Colab is not the answer.
+        assert label("colab_only", False, on_colab) == ["NOT IMPLEMENTED", "Server hint", False]
+        assert label("missing_deps", False, on_colab)[0] == "NOT IMPLEMENTED"
+        assert label("colab_only", True, on_colab) == ["COLAB ONLY", "Server hint", False]
+        assert label("missing_deps", True, on_colab) == ["NOT INSTALLED", "Server hint", False]
+        # A worker can have an adapter that this machine lacks.
+        assert label("colab_connected", False, on_colab)[::2] == ["COLAB CONNECTED", True]
+
+
+def test_worker_connection_is_hidden_on_a_colab_backend(tmp_path: Path) -> None:
+    def card(colab: dict[str, Any], on_colab: bool) -> list[Any]:
+        body = f"""
+          h2hShowWorker({json.dumps(colab)}, {json.dumps(on_colab)});
+          const hidden = ["h2h-worker-fields", "h2h-worker-buttons", "h2h-worker-status"]
+            .map((id) => $(id).hidden);
+          const texts = ["title", "status", "hint"].map((t) => $(`h2h-worker-${{t}}`).textContent);
+          console.log(JSON.stringify([hidden, ...texts]));
+        """
+        return list(run_page_functions(tmp_path, ("h2hShowWorker",), body))
+
+    # The export and load buttons stay outside the hidden parts.
+    hidden, title, _, hint = card({"connected": False}, True)
+    assert (hidden, title) == ([True] * 3, "Saved Comparisons")
+    assert "worker" not in hint
+    hidden, title, status, hint = card({"connected": False}, False)
+    assert (hidden, title, status) == ([False] * 3, "Colab Worker", "Not connected")
+    assert "scripts/colab_serve.py --serve worker" in hint
+    # A connected worker can always be disconnected.
+    worker = {"connected": True, "url": "https://w", "environment": {"gpu": "T4"}}
+    for on_colab in (False, True):
+        hidden, title, status, _ = card(worker, on_colab)
+        assert (hidden, title) == ([False] * 3, "Colab Worker")
+        assert status == "Connected: https://w (T4)"
