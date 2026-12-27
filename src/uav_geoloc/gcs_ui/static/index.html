@@ -455,6 +455,8 @@
       font-size: 12px;
     }
     input[type="checkbox"] { accent-color: var(--cyan); }
+    .check-inline.unavailable { opacity: 0.45; cursor: help; }
+    .check-inline.unavailable input { cursor: help; }
     .check-inline {
       display: inline-flex;
       align-items: center;
@@ -2862,9 +2864,25 @@
       if (map.name.startsWith("synthetic_")) $("ctrl-map-size").value = map.width;
     }
 
+    // A sweep can only use the features that were computed when the scene was loaded.
+    function showSweepDescriptors(available) {
+      for (const box of document.querySelectorAll("input[name='sweep_descriptors']")) {
+        const missing = !available.includes(box.value);
+        box.disabled = missing;
+        if (missing) box.checked = false;
+        const how = box.value === "vlad"
+          ? " VLAD learns from the map while a scene loads, which is only allowed on the dev split. To use it, load a dev scene with Stub extractor off."
+          : "";
+        const label = box.closest("label");
+        label.classList.toggle("unavailable", missing);
+        label.title = missing ? `The loaded scene has no ${box.value.toUpperCase()} features.${how}` : "";
+      }
+    }
+
     function applyMapHeader(map, artifacts) {
       state.map = map;
       syncSceneControls(map);
+      showSweepDescriptors(map.descriptors);
       $("badge-map").textContent = map.name;
       $("badge-crs").textContent = map.epsg ? `UTM EPSG:${map.epsg}` : "Local Metric";
       $("badge-tiles").textContent = String(map.num_tiles);

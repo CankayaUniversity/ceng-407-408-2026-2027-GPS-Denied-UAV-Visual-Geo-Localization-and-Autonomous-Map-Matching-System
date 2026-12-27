@@ -851,3 +851,28 @@ def test_worker_connection_is_hidden_on_a_colab_backend(tmp_path: Path) -> None:
         hidden, title, status, _ = card(worker, on_colab)
         assert (hidden, title) == ([False] * 3, "Colab Worker")
         assert status == "Connected: https://w (T4)"
+
+
+def test_sweep_offers_only_descriptors_of_the_scene(tmp_path: Path) -> None:
+    body = """
+      const boxes = ["gem", "cls", "vlad"].map((value) => {
+        const label = { title: "", classList: { toggle(_name, on) { label.off = on; } } };
+        return { value, checked: true, disabled: false, label, closest: () => label };
+      });
+      const document = { querySelectorAll: () => boxes };
+      const show = (descriptors) => {
+        showSweepDescriptors(descriptors);
+        return boxes.map((b) => [b.checked, b.disabled, b.label.off, b.label.title]);
+      };
+      const scenes = [["cls", "gem"], ["gem", "cls", "vlad"], ["vlad"]];
+      console.log(JSON.stringify(scenes.map(show)));
+    """
+    val, dev, only_vlad = run_page_functions(tmp_path, ("showSweepDescriptors",), body)
+    assert val[0] == val[1] == [True, False, False, ""]
+    assert val[2][:3] == [False, True, True]
+    assert "only allowed on the dev split" in val[2][3]
+    assert "Stub extractor" in val[2][3]
+    # Available again, but only ticked by the user.
+    assert dev[2] == [False, False, False, ""]
+    assert only_vlad[0] == [False, True, True, "The loaded scene has no GEM features."]
+    assert "showSweepDescriptors(map.descriptors);" in page_html()
