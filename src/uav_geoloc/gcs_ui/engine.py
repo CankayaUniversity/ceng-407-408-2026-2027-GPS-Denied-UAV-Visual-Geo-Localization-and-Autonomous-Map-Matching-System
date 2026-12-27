@@ -588,6 +588,7 @@ class GCSSceneEngine:
             image_data_url=encode_jpeg_data_url(
                 shrink_map(self.map_image, max_width=map_preview_max_width)
             ),
+            real_photos=bool(self.frames),
         )
 
     @classmethod

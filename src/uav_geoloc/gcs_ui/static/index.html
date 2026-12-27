@@ -909,6 +909,7 @@
         <div class="panel">
           <div id="localize-error" class="status-banner rejected hidden"></div>
           <div id="last-fix-note" class="status-banner rejected hidden" role="status"></div>
+          <div id="stale-note" class="status-banner notice hidden" role="status">The settings have changed since this result. Press Re-run Point to use them.</div>
 
           <div class="btn-row">
             <button id="btn-random" class="btn-primary" type="button">Random UAV Frame</button>
@@ -1160,6 +1161,7 @@
                   </span>
                 </label>
                 <div class="manip-body hidden" id="config-comms">
+                  <p class="hint" id="outage-hint"></p>
                   <div class="group-grid">
                     <div class="field" id="field-packet-loss">
                       <label for="ctrl-packet-loss">Packet Loss Prob <span id="val-packet-loss">0.00</span></label>
@@ -1660,6 +1662,7 @@
       pollTimer: null,
       activeJobId: null,
       lastSweepResult: null,
+      shownSettings: null,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -1806,6 +1809,32 @@
         $(`card-${key}`).classList.toggle("enabled", enabled);
         $(`config-${key}`).classList.toggle("hidden", !enabled);
       }
+      showOutageHint();
+    }
+
+    // The radius around the last fix grows during an outage. The full map cannot grow.
+    function showOutageHint() {
+      const full = $("ctrl-radius").value === "";
+      $("outage-hint").textContent = "Frames Since Fix, Tx Interval and Max Speed have no effect now: they widen the Search Radius R, which is set to Full Map.";
+      $("outage-hint").classList.toggle("hidden", !full);
+    }
+
+    function showRotationControl(realPhotos) {
+      const toggle = $("toggle-rotation");
+      toggle.disabled = realPhotos;
+      if (realPhotos) toggle.checked = false;
+      $("card-rotation").classList.toggle("disabled", realPhotos);
+      $("card-rotation").title = realPhotos ? "Real UAV photos keep the heading that they were taken with." : "";
+    }
+
+    // The settings without the place, which the buttons and the map decide.
+    function inspectorSettings() {
+      return JSON.stringify(collectInspectorParams(null, 0));
+    }
+
+    function showStaleNote() {
+      const stale = !state.busy && Boolean(state.shownSettings) && state.shownSettings !== inspectorSettings();
+      $("stale-note").classList.toggle("hidden", !stale);
     }
 
     function syncRotationModeUI() {
@@ -2283,9 +2312,11 @@
       $("btn-rerun").disabled = true;
       $("localize-error").classList.add("hidden");
       $("status-latency").textContent = "...";
+      showStaleNote();
 
       try {
         const body = collectInspectorParams(point, heading);
+        const settings = inspectorSettings();
         const started = performance.now();
         const resp = await fetch("/api/localize", {
           method: "POST",
@@ -2296,6 +2327,7 @@
         if (!resp.ok) throw new Error(data.error || "Localization request failed");
         trackLastFix(data, body);
         renderResult(data, performance.now() - started);
+        state.shownSettings = settings;
       } catch (err) {
         $("localize-error").textContent = `ERROR: ${err.message}`;
         $("localize-error").classList.remove("hidden");
@@ -2304,6 +2336,7 @@
         state.busy = false;
         $("btn-random").disabled = false;
         $("btn-rerun").disabled = false;
+        showStaleNote();
       }
     }
 
@@ -2541,13 +2574,14 @@
       try {
         const resp = await fetch("/api/backend");
         if (!resp.ok) {
-          applyBackendBadge({ mode: "local", device: "cpu" });
+          // Only a server that does not know this address is surely an old local one.
+          applyBackendBadge(resp.status === 404 ? { mode: "local", device: "cpu" } : null);
           return;
         }
         const data = await resp.json();
         applyBackendBadge(data);
       } catch (_err) {
-        applyBackendBadge({ mode: "local", device: "cpu" });
+        applyBackendBadge(null);
       }
     }
 
@@ -2883,6 +2917,10 @@
     function applyMapHeader(map, artifacts) {
       state.map = map;
       syncSceneControls(map);
+      if (state.mode !== "static") {
+        showRotationControl(Boolean(map.real_photos));
+        syncManipulationsUI();
+      }
       showSweepDescriptors(map.descriptors);
       showSweepScene();
       $("badge-map").textContent = map.name;
@@ -3995,11 +4033,14 @@
       }
     });
     $("btn-reset").addEventListener("click", resetControls);
+    $("panel-inspector").addEventListener("input", showStaleNote);
+    $("panel-inspector").addEventListener("change", showStaleNote);
 
     $("ctrl-desc").addEventListener("change", () => {
       if (state.mode === "static") renderStaticScenario();
     });
     $("ctrl-radius").addEventListener("change", () => {
+      showOutageHint();
       if (state.mode === "static") renderStaticScenario();
     });
     $("ctrl-rotation-mode").addEventListener("change", () => {
