@@ -901,11 +901,22 @@ _INSPECTOR_ONLY_SETTINGS: tuple[tuple[str, str, float | str], ...] = (
 )
 
 
-def _export_notes(params: Mapping[str, Any], dataset: DatasetConfig) -> list[str]:
+def _export_notes(
+    params: Mapping[str, Any], dataset: DatasetConfig, retrieval: RetrievalConfig
+) -> list[str]:
     """Say what the exported experiment does differently from the page."""
     notes: list[str] = []
     if dataset.name == "custom_geotiff":
         notes.append("Experiments cannot load a custom GeoTIFF, so this config will not run.")
+    if (
+        "vlad" in retrieval.descriptors
+        and dataset.split != "dev"
+        and retrieval.vlad_model_path is None
+    ):
+        notes.append(
+            "VLAD can only be fitted on the dev split, so this config will not run. "
+            "Untick VLAD, or set retrieval.vlad_model_path to a VLAD model fitted on dev."
+        )
     if dataset.name == "uav_visloc":
         if dataset.region_id is None:
             notes.append(
@@ -1068,5 +1079,5 @@ def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
         "yaml": yaml_text,
         "colab_command": colab_command,
         "local_command": local_command,
-        "notes": _export_notes(params, dataset),
+        "notes": _export_notes(params, dataset, retrieval),
     }

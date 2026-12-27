@@ -2899,18 +2899,38 @@
       if (map.name.startsWith("synthetic_")) $("ctrl-map-size").value = map.width;
     }
 
+    function missingDescriptorReason(name) {
+      const how = name === "vlad"
+        ? " VLAD learns from the map while a scene loads, which is only allowed on the dev split. To use it, load a dev scene with Stub extractor off."
+        : "";
+      return `The loaded scene has no ${name.toUpperCase()} features.${how}`;
+    }
+
+    // Missing descriptors stay in the list, but cannot be chosen.
+    function descriptorOptions(available) {
+      const missing = ["cls", "gem", "vlad"].filter((d) => !available.includes(d));
+      return [...available, ...missing].map((d) => {
+        const opt = document.createElement("option");
+        opt.value = d;
+        opt.textContent = d.toUpperCase();
+        if (missing.includes(d)) {
+          opt.textContent += d === "vlad" ? " (needs a dev scene)" : " (not in this scene)";
+          opt.disabled = true;
+          opt.title = missingDescriptorReason(d);
+        }
+        return opt;
+      });
+    }
+
     // A sweep can only use the features that were computed when the scene was loaded.
     function showSweepDescriptors(available) {
       for (const box of document.querySelectorAll("input[name='sweep_descriptors']")) {
         const missing = !available.includes(box.value);
         box.disabled = missing;
         if (missing) box.checked = false;
-        const how = box.value === "vlad"
-          ? " VLAD learns from the map while a scene loads, which is only allowed on the dev split. To use it, load a dev scene with Stub extractor off."
-          : "";
         const label = box.closest("label");
         label.classList.toggle("unavailable", missing);
-        label.title = missing ? `The loaded scene has no ${box.value.toUpperCase()} features.${how}` : "";
+        label.title = missing ? missingDescriptorReason(box.value) : "";
       }
     }
 
@@ -2931,12 +2951,7 @@
 
       const descSel = $("ctrl-desc");
       descSel.innerHTML = "";
-      for (const d of map.descriptors) {
-        const opt = document.createElement("option");
-        opt.value = d;
-        opt.textContent = d.toUpperCase();
-        descSel.appendChild(opt);
-      }
+      for (const opt of descriptorOptions(map.descriptors)) descSel.appendChild(opt);
       if (map.descriptors.includes("gem")) descSel.value = "gem";
       clearLastFix();
       h2hOnNewScene();
@@ -3535,6 +3550,7 @@
         colab_connected: "COLAB CONNECTED",
         colab_only: "COLAB ONLY",
         missing_deps: "NOT INSTALLED",
+        needs_vlad: "NEEDS A DEV SCENE",
       };
       const ready = method.status === "local_ready" || method.status === "colab_connected";
       const onBackend = onColab && method.status === "local_ready";
