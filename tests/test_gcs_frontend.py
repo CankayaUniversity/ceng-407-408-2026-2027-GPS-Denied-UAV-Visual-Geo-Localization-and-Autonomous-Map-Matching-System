@@ -867,7 +867,8 @@ def test_sweep_offers_only_descriptors_of_the_scene(tmp_path: Path) -> None:
       const scenes = [["cls", "gem"], ["gem", "cls", "vlad"], ["vlad"]];
       console.log(JSON.stringify(scenes.map(show)));
     """
-    val, dev, only_vlad = run_page_functions(tmp_path, ("showSweepDescriptors",), body)
+    names = ("missingDescriptorReason", "showSweepDescriptors")
+    val, dev, only_vlad = run_page_functions(tmp_path, names, body)
     assert val[0] == val[1] == [True, False, False, ""]
     assert val[2][:3] == [False, True, True]
     assert "only allowed on the dev split" in val[2][3]

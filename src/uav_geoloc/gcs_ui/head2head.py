@@ -408,7 +408,11 @@ class HybridBaselineRouter:
         if self.worker is not None and (remote := self.worker.hint(baseline_id)):
             hint = f"On the worker: {remote}"
         elif spec.id == "anyloc_vlad":
-            hint = "Load the scene with the VLAD descriptor to use this baseline"
+            hint = (
+                "Needs VLAD features, which are only computed for scenes of the dev split. "
+                "Load a dev scene with Stub extractor off."
+            )
+            return {"status": "needs_vlad", "hint": hint}
         heavy = spec.execution_tier == "colab_heavy" or spec.id == OURS_SPEC.id
         return {"status": "colab_only" if heavy else "missing_deps", "hint": hint}
 
