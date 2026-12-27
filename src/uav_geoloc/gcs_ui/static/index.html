@@ -1494,71 +1494,19 @@
             <button id="btn-h2h-random" class="btn-primary" type="button">Random UAV Frame</button>
             <button id="btn-h2h-rerun" class="btn-secondary" type="button">Re-run Both</button>
             <button id="btn-h2h-reset" class="btn-secondary btn-compact" type="button">Reset Manipulations</button>
+            <button id="btn-h2h-copy" class="btn-secondary btn-compact" type="button">Copy from Inspector</button>
           </div>
           <div id="h2h-error" class="status-banner rejected hidden" role="alert"></div>
           <div id="h2h-stub-note" class="status-banner rejected hidden"></div>
           <div class="h2h-grid">
-            <div class="group-grid" id="h2h-manipulations">
-              <div class="field">
-                <label for="h2h-heading-err">Heading Error (&deg;)</label>
-                <input id="h2h-heading-err" name="h2h_heading_error_deg" type="number" min="-180" max="180" step="any" value="0" />
+            <div id="h2h-manipulations">
+              <div class="group-grid" id="h2h-query-settings">
+                <div class="field">
+                  <label for="h2h-seed">Query Seed</label>
+                  <input id="h2h-seed" name="h2h_seed" type="number" min="0" max="999999" step="1" value="0" />
+                </div>
               </div>
-              <div class="field">
-                <label for="h2h-alt-err">Altitude Error (m)</label>
-                <input id="h2h-alt-err" name="h2h_altitude_error_m" type="number" min="-200" max="200" step="any" value="0" />
-              </div>
-              <div class="field">
-                <label for="h2h-pitch">Pitch (&deg;)</label>
-                <input id="h2h-pitch" name="h2h_pitch_deg" type="number" min="-45" max="45" step="any" value="0" />
-              </div>
-              <div class="field">
-                <label for="h2h-roll">Roll (&deg;)</label>
-                <input id="h2h-roll" name="h2h_roll_deg" type="number" min="-45" max="45" step="any" value="0" />
-              </div>
-              <div class="field">
-                <label for="h2h-defocus">Defocus Blur (&sigma;)</label>
-                <input id="h2h-defocus" name="h2h_defocus_blur_sigma" type="number" min="0" max="10" step="any" value="0" />
-              </div>
-              <div class="field">
-                <label for="h2h-motion">Motion Blur (px)</label>
-                <input id="h2h-motion" name="h2h_motion_blur_px" type="number" min="0" max="50" step="any" value="0" />
-              </div>
-              <div class="field">
-                <label for="h2h-bright">Brightness (&times;)</label>
-                <input id="h2h-bright" name="h2h_brightness_gain" type="number" min="0.1" max="3" step="any" value="1" />
-              </div>
-              <div class="field">
-                <label for="h2h-noise">Sensor Noise (&sigma;)</label>
-                <input id="h2h-noise" name="h2h_noise_sigma" type="number" min="0" max="100" step="any" value="0" />
-              </div>
-              <div class="field">
-                <label for="h2h-snr">Link SNR (dB)</label>
-                <input id="h2h-snr" name="h2h_snr_db" type="number" min="-20" max="60" step="any" placeholder="off" />
-              </div>
-              <div class="field">
-                <label for="h2h-loss">Packet Loss (0&ndash;1)</label>
-                <input id="h2h-loss" name="h2h_packet_loss_prob" type="number" min="0" max="1" step="any" value="0" />
-              </div>
-              <div class="field">
-                <label for="h2h-radius">Search Radius R (m, empty = full map)</label>
-                <input id="h2h-radius" name="h2h_search_radius_m" type="number" min="1" max="100000" step="any" placeholder="full map" />
-              </div>
-              <div class="field">
-                <label for="h2h-frames">Frames Since Fix</label>
-                <input id="h2h-frames" name="h2h_frames_since_fix" type="number" min="0" max="1000" step="1" value="0" />
-              </div>
-              <div class="field">
-                <label for="h2h-tx">Transmission Interval (s)</label>
-                <input id="h2h-tx" name="h2h_transmission_interval_s" type="number" min="0.1" max="60" step="any" value="1" />
-              </div>
-              <div class="field">
-                <label for="h2h-speed">Max Speed (m/s)</label>
-                <input id="h2h-speed" name="h2h_max_speed_mps" type="number" min="0" max="100" step="any" value="15" />
-              </div>
-              <div class="field">
-                <label for="h2h-seed">Query Seed</label>
-                <input id="h2h-seed" name="h2h_seed" type="number" min="0" max="999999" step="1" value="0" />
-              </div>
+              <p class="hint" style="margin:10px 0;">The same manipulations as in the Inspector, with their own values. Press Re-run Both to apply changes.</p>
             </div>
             <div class="strip-grid">
               <div class="strip-card">
@@ -1789,69 +1737,91 @@
       "rotation", "heading", "tilt", "alt", "defocus", "motion", "bright", "noise", "comms",
     ];
 
-    function isManipEnabled(key) {
-      const el = $(`toggle-${key}`);
+    // The Inspector and Head-to-Head have the same cards. The IDs in Head-to-Head start with "h2h-",
+    // which is the argument p of the functions below.
+    function isManipEnabled(key, p = "") {
+      const el = $(`${p}toggle-${key}`);
       return Boolean(el && el.checked);
     }
 
-    function seedManipDefault(key) {
-      if (key === "heading" && Number($("ctrl-heading-err").value) === 0) {
-        $("ctrl-heading-err").value = "10";
-        $("val-heading-err").textContent = "10°";
-      } else if (key === "tilt" && Number($("ctrl-pitch").value) === 0 && Number($("ctrl-roll").value) === 0) {
-        $("ctrl-pitch").value = "10";
-        $("val-pitch").textContent = "10°";
-      } else if (key === "alt" && Number($("ctrl-alt-err").value) === 0) {
-        $("ctrl-alt-err").value = "10";
-        $("val-alt-err").textContent = "10 m";
-      } else if (key === "defocus" && Number($("ctrl-defocus").value) === 0) {
-        $("ctrl-defocus").value = "1.5";
-        $("val-defocus").textContent = "1.50";
+    const MANIPULATION_SLIDERS = [
+      ["ctrl-rotation-deg", "val-rotation-deg", (v) => `${v}°`],
+      ["ctrl-heading-err", "val-heading-err", (v) => `${v}°`],
+      ["ctrl-alt-err", "val-alt-err", (v) => `${v} m`],
+      ["ctrl-pitch", "val-pitch", (v) => `${v}°`],
+      ["ctrl-roll", "val-roll", (v) => `${v}°`],
+      ["ctrl-defocus", "val-defocus", (v) => Number(v).toFixed(2)],
+      ["ctrl-motion-px", "val-motion-px", (v) => `${Number(v).toFixed(1)} px`],
+      ["ctrl-motion-angle", "val-motion-angle", (v) => `${v}°`],
+      ["ctrl-speed", "val-speed", (v) => `${v} m/s`],
+      ["ctrl-exposure", "val-exposure", (v) => `${Number(v).toFixed(3)} s`],
+      ["ctrl-bright", "val-bright", (v) => `${Number(v).toFixed(2)}x`],
+      ["ctrl-noise", "val-noise", (v) => v],
+      ["ctrl-packet-loss", "val-packet-loss", (v) => Number(v).toFixed(2)],
+      ["ctrl-frames-since-fix", "val-frames-since-fix", (v) => v],
+      ["ctrl-tx-interval", "val-tx-interval", (v) => `${v} s`],
+      ["ctrl-max-speed", "val-max-speed", (v) => `${v} m/s`],
+    ];
+
+    function seedManipDefault(key, p = "") {
+      if (key === "heading" && Number($(p + "ctrl-heading-err").value) === 0) {
+        $(p + "ctrl-heading-err").value = "10";
+        $(p + "val-heading-err").textContent = "10°";
+      } else if (key === "tilt" && Number($(p + "ctrl-pitch").value) === 0 && Number($(p + "ctrl-roll").value) === 0) {
+        $(p + "ctrl-pitch").value = "10";
+        $(p + "val-pitch").textContent = "10°";
+      } else if (key === "alt" && Number($(p + "ctrl-alt-err").value) === 0) {
+        $(p + "ctrl-alt-err").value = "10";
+        $(p + "val-alt-err").textContent = "10 m";
+      } else if (key === "defocus" && Number($(p + "ctrl-defocus").value) === 0) {
+        $(p + "ctrl-defocus").value = "1.5";
+        $(p + "val-defocus").textContent = "1.50";
       } else if (key === "motion") {
-        const isPhysical = $("ctrl-motion-mode").value === "physical";
-        if (isPhysical && Number($("ctrl-speed").value) === 0 && Number($("ctrl-exposure").value) === 0) {
-          $("ctrl-speed").value = "20";
-          $("val-speed").textContent = "20 m/s";
-          $("ctrl-exposure").value = "0.01";
-          $("val-exposure").textContent = "0.010 s";
-        } else if (!isPhysical && Number($("ctrl-motion-px").value) === 0) {
-          $("ctrl-motion-px").value = "5";
-          $("val-motion-px").textContent = "5.0 px";
+        const isPhysical = $(p + "ctrl-motion-mode").value === "physical";
+        if (isPhysical && Number($(p + "ctrl-speed").value) === 0 && Number($(p + "ctrl-exposure").value) === 0) {
+          $(p + "ctrl-speed").value = "20";
+          $(p + "val-speed").textContent = "20 m/s";
+          $(p + "ctrl-exposure").value = "0.01";
+          $(p + "val-exposure").textContent = "0.010 s";
+        } else if (!isPhysical && Number($(p + "ctrl-motion-px").value) === 0) {
+          $(p + "ctrl-motion-px").value = "5";
+          $(p + "val-motion-px").textContent = "5.0 px";
         }
-      } else if (key === "bright" && Number($("ctrl-bright").value) === 1.0) {
-        $("ctrl-bright").value = "1.2";
-        $("val-bright").textContent = "1.20x";
-      } else if (key === "noise" && $("ctrl-snr").value === "" && Number($("ctrl-noise").value) === 0) {
-        $("ctrl-noise").value = "10";
-        $("val-noise").textContent = "10";
-      } else if (key === "comms" && Number($("ctrl-packet-loss").value) === 0 && Number($("ctrl-frames-since-fix").value) === 0) {
-        $("ctrl-frames-since-fix").value = "5";
-        $("val-frames-since-fix").textContent = "5";
+      } else if (key === "bright" && Number($(p + "ctrl-bright").value) === 1.0) {
+        $(p + "ctrl-bright").value = "1.2";
+        $(p + "val-bright").textContent = "1.20x";
+      } else if (key === "noise" && $(p + "ctrl-snr").value === "" && Number($(p + "ctrl-noise").value) === 0) {
+        $(p + "ctrl-noise").value = "10";
+        $(p + "val-noise").textContent = "10";
+      } else if (key === "comms" && Number($(p + "ctrl-packet-loss").value) === 0 && Number($(p + "ctrl-frames-since-fix").value) === 0) {
+        $(p + "ctrl-frames-since-fix").value = "5";
+        $(p + "val-frames-since-fix").textContent = "5";
       }
     }
 
-    function syncManipulationsUI() {
+    function syncManipulationsUI(p = "") {
       for (const key of MANIPULATION_KEYS) {
-        const enabled = isManipEnabled(key);
-        $(`card-${key}`).classList.toggle("enabled", enabled);
-        $(`config-${key}`).classList.toggle("hidden", !enabled);
+        const enabled = isManipEnabled(key, p);
+        $(`${p}card-${key}`).classList.toggle("enabled", enabled);
+        $(`${p}config-${key}`).classList.toggle("hidden", !enabled);
       }
-      showOutageHint();
+      showOutageHint(p);
     }
 
     // The radius around the last fix grows during an outage. The full map cannot grow.
-    function showOutageHint() {
-      const full = $("ctrl-radius").value === "";
-      $("outage-hint").textContent = "Frames Since Fix, Tx Interval and Max Speed have no effect now: they widen the Search Radius R, which is set to Full Map.";
-      $("outage-hint").classList.toggle("hidden", !full);
+    function showOutageHint(p = "") {
+      const full = $(p + "ctrl-radius").value === "";
+      $(p + "outage-hint").textContent = "Frames Since Fix, Tx Interval and Max Speed have no effect now: they widen the Search Radius R, which is set to Full Map.";
+      $(p + "outage-hint").classList.toggle("hidden", !full);
     }
 
-    function showRotationControl(realPhotos) {
-      const toggle = $("toggle-rotation");
+    function showRotationControl(realPhotos, p = "") {
+      const toggle = $(p + "toggle-rotation");
+      if (toggle.disabled && !realPhotos) toggle.checked = p !== "";  // back to the start value
       toggle.disabled = realPhotos;
       if (realPhotos) toggle.checked = false;
-      $("card-rotation").classList.toggle("disabled", realPhotos);
-      $("card-rotation").title = realPhotos ? "Real UAV photos keep the heading that they were taken with." : "";
+      $(p + "card-rotation").classList.toggle("disabled", realPhotos);
+      $(p + "card-rotation").title = realPhotos ? "Real UAV photos keep the heading that they were taken with." : "";
     }
 
     // The settings without the place, which the buttons and the map decide.
@@ -1864,16 +1834,16 @@
       $("stale-note").classList.toggle("hidden", !stale);
     }
 
-    function syncRotationModeUI() {
-      const isManual = $("ctrl-rotation-mode").value === "manual";
-      $("field-rotation-deg").classList.toggle("hidden", !isManual);
+    function syncRotationModeUI(p = "") {
+      const isManual = $(p + "ctrl-rotation-mode").value === "manual";
+      $(p + "field-rotation-deg").classList.toggle("hidden", !isManual);
     }
 
-    function syncMotionModeUI() {
-      const isPhysical = $("ctrl-motion-mode").value === "physical";
-      $("field-motion-px").classList.toggle("hidden", isPhysical);
-      $("field-speed").classList.toggle("hidden", !isPhysical);
-      $("field-exposure").classList.toggle("hidden", !isPhysical);
+    function syncMotionModeUI(p = "") {
+      const isPhysical = $(p + "ctrl-motion-mode").value === "physical";
+      $(p + "field-motion-px").classList.toggle("hidden", isPhysical);
+      $(p + "field-speed").classList.toggle("hidden", !isPhysical);
+      $(p + "field-exposure").classList.toggle("hidden", !isPhysical);
     }
 
     // Same rule as TrackerState in pipeline.py: R = R0 + v_max * n * dt, or no radius on the full map.
@@ -2227,9 +2197,41 @@
       drawOverlay(res);
     }
 
+    // The settings of the cards and the search radius, without the rotation of the frame.
+    function manipulationParams(p = "") {
+      const radiusVal = $(p + "ctrl-radius").value;
+      const isPhysical = $(p + "ctrl-motion-mode").value === "physical";
+      const headingOn = isManipEnabled("heading", p);
+      const tiltOn = isManipEnabled("tilt", p);
+      const altOn = isManipEnabled("alt", p);
+      const defocusOn = isManipEnabled("defocus", p);
+      const motionOn = isManipEnabled("motion", p);
+      const brightOn = isManipEnabled("bright", p);
+      const noiseOn = isManipEnabled("noise", p);
+      const commsOn = isManipEnabled("comms", p);
+      const snrVal = noiseOn ? $(p + "ctrl-snr").value : "";
+      return {
+        heading_error_deg: headingOn ? Number($(p + "ctrl-heading-err").value) : 0.0,
+        altitude_error_m: altOn ? Number($(p + "ctrl-alt-err").value) : 0.0,
+        pitch_deg: tiltOn ? Number($(p + "ctrl-pitch").value) : 0.0,
+        roll_deg: tiltOn ? Number($(p + "ctrl-roll").value) : 0.0,
+        defocus_blur_sigma: defocusOn ? Number($(p + "ctrl-defocus").value) : 0.0,
+        motion_blur_px: motionOn && !isPhysical ? Number($(p + "ctrl-motion-px").value) : 0.0,
+        motion_blur_angle_deg: motionOn ? Number($(p + "ctrl-motion-angle").value) : 0.0,
+        speed_mps: motionOn && isPhysical ? Number($(p + "ctrl-speed").value) : 0.0,
+        exposure_s: motionOn && isPhysical ? Number($(p + "ctrl-exposure").value) : 0.0,
+        brightness_gain: brightOn ? Number($(p + "ctrl-bright").value) : 1.0,
+        snr_db: snrVal === "" ? null : Number(snrVal),
+        noise_sigma: noiseOn ? Number($(p + "ctrl-noise").value) : 0.0,
+        packet_loss_prob: commsOn ? Number($(p + "ctrl-packet-loss").value) : 0.0,
+        search_radius_m: radiusVal ? Number(radiusVal) : null,
+        frames_since_fix: commsOn ? Number($(p + "ctrl-frames-since-fix").value) : 0,
+        transmission_interval_s: commsOn ? Number($(p + "ctrl-tx-interval").value) : 1.0,
+        max_speed_mps: Number($(p + "ctrl-max-speed").value),
+      };
+    }
+
     function collectInspectorParams(point, heading) {
-      const radiusVal = $("ctrl-radius").value;
-      const isPhysical = $("ctrl-motion-mode").value === "physical";
       const rotationOn = isManipEnabled("rotation");
       let resolvedHeading = 0.0;
       if (rotationOn) {
@@ -2237,15 +2239,6 @@
           ? Number($("ctrl-rotation-deg").value)
           : (heading !== undefined ? heading : null);
       }
-      const headingOn = isManipEnabled("heading");
-      const tiltOn = isManipEnabled("tilt");
-      const altOn = isManipEnabled("alt");
-      const defocusOn = isManipEnabled("defocus");
-      const motionOn = isManipEnabled("motion");
-      const brightOn = isManipEnabled("bright");
-      const noiseOn = isManipEnabled("noise");
-      const commsOn = isManipEnabled("comms");
-      const snrVal = noiseOn ? $("ctrl-snr").value : "";
       return {
         map_col: point ? point.col : null,
         map_row: point ? point.row : null,
@@ -2254,23 +2247,7 @@
         top_k: Number($("ctrl-top-k").value),
         stage3_matcher: $("ctrl-stage3").value,
         stage4_pose: $("ctrl-stage4").value,
-        heading_error_deg: headingOn ? Number($("ctrl-heading-err").value) : 0.0,
-        altitude_error_m: altOn ? Number($("ctrl-alt-err").value) : 0.0,
-        pitch_deg: tiltOn ? Number($("ctrl-pitch").value) : 0.0,
-        roll_deg: tiltOn ? Number($("ctrl-roll").value) : 0.0,
-        defocus_blur_sigma: defocusOn ? Number($("ctrl-defocus").value) : 0.0,
-        motion_blur_px: motionOn && !isPhysical ? Number($("ctrl-motion-px").value) : 0.0,
-        motion_blur_angle_deg: motionOn ? Number($("ctrl-motion-angle").value) : 0.0,
-        speed_mps: motionOn && isPhysical ? Number($("ctrl-speed").value) : 0.0,
-        exposure_s: motionOn && isPhysical ? Number($("ctrl-exposure").value) : 0.0,
-        brightness_gain: brightOn ? Number($("ctrl-bright").value) : 1.0,
-        snr_db: snrVal === "" ? null : Number(snrVal),
-        noise_sigma: noiseOn ? Number($("ctrl-noise").value) : 0.0,
-        packet_loss_prob: commsOn ? Number($("ctrl-packet-loss").value) : 0.0,
-        search_radius_m: radiusVal ? Number(radiusVal) : null,
-        frames_since_fix: commsOn ? Number($("ctrl-frames-since-fix").value) : 0,
-        transmission_interval_s: commsOn ? Number($("ctrl-tx-interval").value) : 1.0,
-        max_speed_mps: Number($("ctrl-max-speed").value),
+        ...manipulationParams(),
         confidence_threshold: Number($("ctrl-thresh").value),
         include_perturbation_strip: true,
       };
@@ -2973,8 +2950,10 @@
       state.map = map;
       syncSceneControls(map);
       if (state.mode !== "static") {
-        showRotationControl(Boolean(map.real_photos));
-        syncManipulationsUI();
+        for (const p of ["", "h2h-"]) {
+          showRotationControl(Boolean(map.real_photos), p);
+          syncManipulationsUI(p);
+        }
       }
       showSweepDescriptors(map.descriptors);
       showSweepScene();
@@ -3373,6 +3352,51 @@
       setTimeout(() => { btn.textContent = orig; }, 1200);
     }
 
+    function resetManipulations(p = "") {
+      $(p + "ctrl-rotation-mode").value = "random";
+      $(p + "ctrl-rotation-deg").value = "45";
+      $(p + "val-rotation-deg").textContent = "45°";
+      syncRotationModeUI(p);
+      $(p + "ctrl-heading-err").value = "0";
+      $(p + "val-heading-err").textContent = "0°";
+      $(p + "ctrl-alt-err").value = "0";
+      $(p + "val-alt-err").textContent = "0 m";
+      $(p + "ctrl-pitch").value = "0";
+      $(p + "val-pitch").textContent = "0°";
+      $(p + "ctrl-roll").value = "0";
+      $(p + "val-roll").textContent = "0°";
+      $(p + "ctrl-defocus").value = "0";
+      $(p + "val-defocus").textContent = "0.00";
+      $(p + "ctrl-motion-mode").value = "px";
+      syncMotionModeUI(p);
+      $(p + "ctrl-motion-px").value = "0";
+      $(p + "val-motion-px").textContent = "0.0 px";
+      $(p + "ctrl-motion-angle").value = "0";
+      $(p + "val-motion-angle").textContent = "0°";
+      $(p + "ctrl-speed").value = "0";
+      $(p + "val-speed").textContent = "0 m/s";
+      $(p + "ctrl-exposure").value = "0";
+      $(p + "val-exposure").textContent = "0.000 s";
+      $(p + "ctrl-bright").value = "1.0";
+      $(p + "val-bright").textContent = "1.00x";
+      $(p + "ctrl-snr").value = "";
+      $(p + "ctrl-noise").value = "0";
+      $(p + "val-noise").textContent = "0";
+      $(p + "ctrl-packet-loss").value = "0";
+      $(p + "val-packet-loss").textContent = "0.00";
+      $(p + "ctrl-radius").value = "";
+      $(p + "ctrl-frames-since-fix").value = "0";
+      $(p + "val-frames-since-fix").textContent = "0";
+      $(p + "ctrl-tx-interval").value = "1";
+      $(p + "val-tx-interval").textContent = "1 s";
+      $(p + "ctrl-max-speed").value = "15";
+      $(p + "val-max-speed").textContent = "15 m/s";
+      for (const key of MANIPULATION_KEYS) {
+        $(`${p}toggle-${key}`).checked = false;
+      }
+      syncManipulationsUI(p);
+    }
+
     function resetControls() {
       $("ctrl-top-k").value = "3";
       $("val-top-k").textContent = "3";
@@ -3380,48 +3404,7 @@
       $("ctrl-stage4").value = "none";
       $("ctrl-thresh").value = "0.0";
       $("val-thresh").textContent = "0.00";
-      $("ctrl-rotation-mode").value = "random";
-      $("ctrl-rotation-deg").value = "45";
-      $("val-rotation-deg").textContent = "45°";
-      syncRotationModeUI();
-      $("ctrl-heading-err").value = "0";
-      $("val-heading-err").textContent = "0°";
-      $("ctrl-alt-err").value = "0";
-      $("val-alt-err").textContent = "0 m";
-      $("ctrl-pitch").value = "0";
-      $("val-pitch").textContent = "0°";
-      $("ctrl-roll").value = "0";
-      $("val-roll").textContent = "0°";
-      $("ctrl-defocus").value = "0";
-      $("val-defocus").textContent = "0.00";
-      $("ctrl-motion-mode").value = "px";
-      syncMotionModeUI();
-      $("ctrl-motion-px").value = "0";
-      $("val-motion-px").textContent = "0.0 px";
-      $("ctrl-motion-angle").value = "0";
-      $("val-motion-angle").textContent = "0°";
-      $("ctrl-speed").value = "0";
-      $("val-speed").textContent = "0 m/s";
-      $("ctrl-exposure").value = "0";
-      $("val-exposure").textContent = "0.000 s";
-      $("ctrl-bright").value = "1.0";
-      $("val-bright").textContent = "1.00x";
-      $("ctrl-snr").value = "";
-      $("ctrl-noise").value = "0";
-      $("val-noise").textContent = "0";
-      $("ctrl-packet-loss").value = "0";
-      $("val-packet-loss").textContent = "0.00";
-      $("ctrl-radius").value = "";
-      $("ctrl-frames-since-fix").value = "0";
-      $("val-frames-since-fix").textContent = "0";
-      $("ctrl-tx-interval").value = "1";
-      $("val-tx-interval").textContent = "1 s";
-      $("ctrl-max-speed").value = "15";
-      $("val-max-speed").textContent = "15 m/s";
-      for (const key of MANIPULATION_KEYS) {
-        $(`toggle-${key}`).checked = false;
-      }
-      syncManipulationsUI();
+      resetManipulations();
       if (state.mode === "static") {
         renderStaticScenario();
       } else {
@@ -3543,22 +3526,6 @@
       classical: "Classical",
     };
     // [request field, control, value of a clean frame]; an empty control means "not set".
-    const H2H_PARAMS = [
-      ["heading_error_deg", "h2h-heading-err", "0"],
-      ["altitude_error_m", "h2h-alt-err", "0"],
-      ["pitch_deg", "h2h-pitch", "0"],
-      ["roll_deg", "h2h-roll", "0"],
-      ["defocus_blur_sigma", "h2h-defocus", "0"],
-      ["motion_blur_px", "h2h-motion", "0"],
-      ["brightness_gain", "h2h-bright", "1"],
-      ["noise_sigma", "h2h-noise", "0"],
-      ["snr_db", "h2h-snr", ""],
-      ["packet_loss_prob", "h2h-loss", "0"],
-      ["search_radius_m", "h2h-radius", ""],
-      ["frames_since_fix", "h2h-frames", "0"],
-      ["transmission_interval_s", "h2h-tx", "1"],
-      ["max_speed_mps", "h2h-speed", "15"],
-    ];
     const H2H_COLORS = { method_a: "#38bdf8", method_b: "#e879f9" };
     const h2h = { catalog: [], point: null, result: null, batch: null, scene: 0, comparing: false, sweeping: false };
 
@@ -3853,6 +3820,45 @@
         : "");
     }
 
+    // Copy the cards of the Inspector, so that both tabs always offer the same.
+    function h2hAddManipulations() {
+      const copy = (node) => {
+        const twin = node.cloneNode(true);
+        for (const el of [twin, ...twin.querySelectorAll("*")]) {
+          if (el.id) el.id = `h2h-${el.id}`;
+          if (el.htmlFor) el.htmlFor = `h2h-${el.htmlFor}`;
+          if (el.name) el.name = `h2h_${el.name}`;
+        }
+        return twin;
+      };
+      $("h2h-query-settings").prepend(copy($("ctrl-radius").closest(".field")));
+      $("h2h-manipulations").append(copy(document.querySelector("#manipulations-section .manip-list")));
+    }
+
+    function h2hResetManipulations() {
+      resetManipulations("h2h-");
+      // Frames are turned at random, unless the scene has real photos with a heading of their own.
+      $("h2h-toggle-rotation").checked = !$("h2h-toggle-rotation").disabled;
+      syncManipulationsUI("h2h-");
+    }
+
+    function h2hCopyFromInspector() {
+      for (const el of document.querySelectorAll("#manipulations-section input, #manipulations-section select, #ctrl-radius")) {
+        $(`h2h-${el.id}`).value = el.value;
+        $(`h2h-${el.id}`).checked = el.checked;
+      }
+      for (const [, outId] of MANIPULATION_SLIDERS) $(`h2h-${outId}`).textContent = $(outId).textContent;
+      syncRotationModeUI("h2h-");
+      syncMotionModeUI("h2h-");
+      syncManipulationsUI("h2h-");
+    }
+
+    // null: the server turns the frame at random, depending on the seed.
+    function h2hHeading() {
+      if (!isManipEnabled("rotation", "h2h-")) return 0;
+      return $("h2h-ctrl-rotation-mode").value === "manual" ? Number($("h2h-ctrl-rotation-deg").value) : null;
+    }
+
     async function h2hCompare() {
       if (state.mode === "static" || h2h.comparing || h2h.sweeping) return;
       const scene = h2h.scene;
@@ -3860,10 +3866,12 @@
       h2hUpdateButtons();
       h2hShowError("h2h-error", "");
       $("h2h-query-meta").textContent = "Running both methods...";
-      const body = { ...h2hMethods(), seed: Number($("h2h-seed").value || 0) };
-      for (const [name, id] of H2H_PARAMS) {
-        body[name] = $(id).value === "" ? null : Number($(id).value);
-      }
+      const body = {
+        ...h2hMethods(),
+        ...manipulationParams("h2h-"),
+        heading_deg: h2hHeading(),
+        seed: Number($("h2h-seed").value || 0),
+      };
       if (h2h.point) {
         body.map_col = h2h.point.col;
         body.map_row = h2h.point.row;
@@ -4033,8 +4041,24 @@
       h2hCompare();
     });
     $("btn-h2h-rerun").addEventListener("click", h2hCompare);
-    $("btn-h2h-reset").addEventListener("click", () => {
-      for (const [, id, clean] of H2H_PARAMS) $(id).value = clean;
+    h2hAddManipulations();
+    h2hResetManipulations();
+    $("btn-h2h-reset").addEventListener("click", h2hResetManipulations);
+    $("btn-h2h-copy").addEventListener("click", h2hCopyFromInspector);
+    for (const key of MANIPULATION_KEYS) {
+      $(`h2h-toggle-${key}`).addEventListener("change", () => {
+        if (isManipEnabled(key, "h2h-")) seedManipDefault(key, "h2h-");
+        syncManipulationsUI("h2h-");
+      });
+    }
+    for (const [id, outId, fmt] of MANIPULATION_SLIDERS) {
+      $(`h2h-${id}`).addEventListener("input", (e) => { $(`h2h-${outId}`).textContent = fmt(e.target.value); });
+    }
+    $("h2h-ctrl-radius").addEventListener("change", () => showOutageHint("h2h-"));
+    $("h2h-ctrl-rotation-mode").addEventListener("change", () => syncRotationModeUI("h2h-"));
+    $("h2h-ctrl-motion-mode").addEventListener("change", () => {
+      syncMotionModeUI("h2h-");
+      if (isManipEnabled("motion", "h2h-")) seedManipDefault("motion", "h2h-");
     });
     $("h2h-combined").addEventListener("change", h2hDrawMaps);
     $("btn-h2h-sweep").addEventListener("click", h2hSweep);
@@ -4134,7 +4158,7 @@
       if (isManipEnabled("motion")) seedManipDefault("motion");
       syncManipulationsUI();
     });
-    $("ctrl-snr").addEventListener("change", syncManipulationsUI);
+    $("ctrl-snr").addEventListener("change", () => syncManipulationsUI());
 
     for (const key of MANIPULATION_KEYS) {
       $(`toggle-${key}`).addEventListener("change", () => {
@@ -4157,23 +4181,8 @@
 
     const sliderBindings = [
       ["ctrl-top-k", "val-top-k", (v) => v],
-      ["ctrl-rotation-deg", "val-rotation-deg", (v) => `${v}°`],
-      ["ctrl-heading-err", "val-heading-err", (v) => `${v}°`],
-      ["ctrl-alt-err", "val-alt-err", (v) => `${v} m`],
-      ["ctrl-pitch", "val-pitch", (v) => `${v}°`],
-      ["ctrl-roll", "val-roll", (v) => `${v}°`],
-      ["ctrl-defocus", "val-defocus", (v) => Number(v).toFixed(2)],
-      ["ctrl-motion-px", "val-motion-px", (v) => `${Number(v).toFixed(1)} px`],
-      ["ctrl-motion-angle", "val-motion-angle", (v) => `${v}°`],
-      ["ctrl-speed", "val-speed", (v) => `${v} m/s`],
-      ["ctrl-exposure", "val-exposure", (v) => `${Number(v).toFixed(3)} s`],
-      ["ctrl-bright", "val-bright", (v) => `${Number(v).toFixed(2)}x`],
-      ["ctrl-noise", "val-noise", (v) => v],
-      ["ctrl-packet-loss", "val-packet-loss", (v) => Number(v).toFixed(2)],
-      ["ctrl-frames-since-fix", "val-frames-since-fix", (v) => v],
-      ["ctrl-tx-interval", "val-tx-interval", (v) => `${v} s`],
-      ["ctrl-max-speed", "val-max-speed", (v) => `${v} m/s`],
       ["ctrl-thresh", "val-thresh", (v) => Number(v).toFixed(2)],
+      ...MANIPULATION_SLIDERS,
     ];
     for (const [id, outId, fmt] of sliderBindings) {
       $(id).addEventListener("input", (e) => {
