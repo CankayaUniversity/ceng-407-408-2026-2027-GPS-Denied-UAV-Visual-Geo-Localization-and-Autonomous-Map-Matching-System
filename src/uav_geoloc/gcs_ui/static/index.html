@@ -1273,6 +1273,10 @@
             <span>Batch Sweep Results</span>
             <span id="sweep-summary-meta"></span>
           </div>
+          <div class="btn-row">
+            <button id="btn-sweep-download" class="btn-secondary btn-compact" type="button" disabled>Download Results</button>
+          </div>
+          <p class="hint">Results are not saved: they are gone when the page is reloaded. Download them to keep them.</p>
           <div style="overflow-x:auto;">
             <table id="sweep-results-table">
               <thead>
@@ -1620,6 +1624,10 @@
             <span>Paired Batch Comparison</span>
             <span id="h2h-batch-meta">&mdash;</span>
           </div>
+          <div class="btn-row">
+            <button id="btn-h2h-download" class="btn-secondary btn-compact" type="button" disabled>Download Results</button>
+          </div>
+          <p class="hint">Results are not saved: they are gone when the page is reloaded. Download them to keep them, and open them again with Load comparison.json.</p>
           <div class="group-grid">
             <div class="field">
               <label for="h2h-num-frames">Frames per Condition</label>
@@ -2371,10 +2379,18 @@
     }
 
     function showLostFiles(backend) {
-      const count = ((backend && backend.lost_files) || []).length;
+      const lost = (backend && backend.lost_files) || [];
+      const errors = backend && backend.lost_file_errors;  // missing in older backends
+      const count = lost.length;
       const files = count === 1 ? "1 saved file is" : `${count} saved files are`;
+      const names = lost.map((name) => {
+        if (!errors) return name;
+        return errors[name]
+          ? `${name} (could not be saved: ${errors[name]})`
+          : `${name} (was saved, but disappeared later)`;
+      });
       $("lost-files-warning").textContent = count
-        ? `${files} missing from the shared folder. Loading works from a copy until the backend stops, but nothing new may be kept. Check that your account is an Editor of the shared Drive folder.`
+        ? `${files} missing from the shared folder: ${names.join(", ")}. Loading works from a copy until the backend stops. After that, they are computed again. If a file disappeared, search for its name in the Google account that Colab uses.`
         : "";
       $("lost-files-warning").classList.toggle("hidden", count === 0);
     }
@@ -3145,6 +3161,7 @@
 
     function renderSweepResults(result) {
       state.lastSweepResult = result;
+      $("btn-sweep-download").disabled = false;
       const tbody = $("sweep-results-tbody");
       tbody.innerHTML = "";
       const rows = result.rows || result.metrics || result.summary || [];
@@ -3323,6 +3340,15 @@
       } finally {
         $("btn-export-config").disabled = false;
       }
+    }
+
+    function downloadJson(data, name) {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${name.replace(/[^\w.-]+/g, "_")}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     async function copyText(elementId, btnId) {
@@ -3534,7 +3560,7 @@
       ["max_speed_mps", "h2h-speed", "15"],
     ];
     const H2H_COLORS = { method_a: "#38bdf8", method_b: "#e879f9" };
-    const h2h = { catalog: [], point: null, result: null, scene: 0, comparing: false, sweeping: false };
+    const h2h = { catalog: [], point: null, result: null, batch: null, scene: 0, comparing: false, sweeping: false };
 
     async function h2hRequest(path, body) {
       const options = body === undefined ? {} : {
@@ -3890,6 +3916,8 @@
       const stubs = [result.method_a, result.method_b].filter((m) => m.uses_stub).map((m) => m.name);
       const warning = stubs.length > 0 ? ` · STAND-IN MODELS: ${stubs.join(", ")}` : "";
       $("h2h-batch-meta").textContent = `${origin}: ${result.scene.name} (${result.scene.split}), seed ${result.seed}${warning}`;
+      h2h.batch = result;
+      $("btn-h2h-download").disabled = false;
     }
 
     function h2hProgress(fraction, text) {
@@ -4155,6 +4183,13 @@
     });
     $("btn-compare").addEventListener("click", runComparison);
     $("btn-export-config").addEventListener("click", exportConfig);
+    $("btn-sweep-download").addEventListener("click", () => {
+      const result = state.lastSweepResult;
+      downloadJson(result, `sweep_${result.scene}_seed${result.seed}`);
+    });
+    $("btn-h2h-download").addEventListener("click", () => {
+      downloadJson(h2h.batch, `comparison_${h2h.batch.scene.name}_seed${h2h.batch.seed}`);
+    });
     $("btn-copy-yaml").addEventListener("click", () => copyText("export-yaml", "btn-copy-yaml"));
     $("btn-copy-colab").addEventListener("click", () => copyText("export-colab-cmd", "btn-copy-colab"));
     $("btn-copy-local").addEventListener("click", () => copyText("export-local-cmd", "btn-copy-local"));

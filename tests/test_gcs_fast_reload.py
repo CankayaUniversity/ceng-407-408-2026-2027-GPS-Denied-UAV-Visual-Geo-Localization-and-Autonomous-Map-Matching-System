@@ -16,7 +16,7 @@ from rasterio.transform import from_origin
 from uav_geoloc import maps
 from uav_geoloc.config import resolve_paths
 from uav_geoloc.features import DinoV2Extractor
-from uav_geoloc.gcs_ui import LocalBackend, load_index_html, saved_files
+from uav_geoloc.gcs_ui import LocalBackend, RemoteHTTPBackend, load_index_html, saved_files
 from uav_geoloc.gcs_ui import engine as engine_module
 from uav_geoloc.gcs_ui.jobs import SweepJobManager
 from uav_geoloc.gcs_ui.sources import DataSourceRegistry
@@ -192,6 +192,7 @@ def test_job_shows_its_current_step() -> None:
 @pytest.fixture
 def two_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataSourceRegistry:
     monkeypatch.setattr(saved_files, "_EXPECTED", set())
+    monkeypatch.setattr(saved_files, "_ERRORS", {}, raising=False)
     _write_map(tmp_path / "map.tif")
     return DataSourceRegistry(
         data_dir=tmp_path, cache_dir=tmp_path / "drive", map_cache_dir=tmp_path / "own"
@@ -218,6 +219,7 @@ def test_features_are_reused_after_the_shared_folder_lost_them(
     assert saved_files.lost_files() == shared
     info = LocalBackend(again).backend_info()
     assert info["lost_files"] == shared
+    assert info["lost_file_errors"] == {}  # the copies worked, and the files disappeared later
 
 
 def test_shared_features_are_used_on_a_new_computer(
@@ -257,12 +259,54 @@ def test_tiles_go_through_the_model_once(
 
 def test_page_warns_about_lost_files(tmp_path: Path) -> None:
     body = """
-      showLostFiles({ lost_files: ["a.npz", "b.npz"] });
+      showLostFiles({ lost_files: ["a.npz", "b.npz"], lost_file_errors: { "a.npz": "No space" } });
       const banner = elements["lost-files-warning"];
       const shown = [banner.hidden, banner.textContent];
+      showLostFiles({ lost_files: ["a.npz"] });  // an older backend does not know the reason
+      shown.push(banner.textContent);
       showLostFiles({ mode: "local" });
       console.log(JSON.stringify([...shown, banner.hidden]));
     """
-    hidden, text, hidden_later = run_page_functions(tmp_path, ("showLostFiles",), body)
+    hidden, text, old_backend, hidden_later = run_page_functions(tmp_path, ("showLostFiles",), body)
     assert (hidden, hidden_later) == (False, True)
     assert "2 saved files" in text
+    assert "a.npz (could not be saved: No space)" in text
+    assert "b.npz (was saved, but disappeared later)" in text
+    assert "Editor" not in text
+    assert "a.npz." in old_backend
+
+
+def test_backend_tells_why_a_copy_failed(
+    two_folders: DataSourceRegistry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fits: list[int],
+    passes: list[int],
+) -> None:
+    real_copy = shutil.copyfile
+
+    def read_only(source: Path, target: Path) -> Any:
+        if tmp_path / "drive" in Path(target).parents:
+            raise PermissionError(13, "Permission denied", str(target))
+        return real_copy(source, target)
+
+    monkeypatch.setattr(saved_files.shutil, "copyfile", read_only)
+    engine = _load(two_folders, tmp_path)
+    info = LocalBackend(engine).backend_info()
+    assert len(info["lost_files"]) == 2
+    # Without the path, which can hold the ID of the Drive folder.
+    assert info["lost_file_errors"] == dict.fromkeys(info["lost_files"], "Permission denied")
+
+    # A later copy that works clears the error.
+    monkeypatch.setattr(saved_files.shutil, "copyfile", real_copy)
+    for name in info["lost_files"]:
+        saved_files.publish(name, tmp_path / "drive", tmp_path / "own" / "features")
+    assert saved_files.lost_files() == []
+    assert saved_files.lost_file_errors() == {}
+
+
+def test_remote_backend_passes_the_errors_on() -> None:
+    remote = RemoteHTTPBackend("http://127.0.0.1:9")
+    seen = remote._seen_from_here({"lost_files": ["a"], "lost_file_errors": {"a": "No space"}})
+    assert seen["lost_file_errors"] == {"a": "No space"}
+    assert remote._seen_from_here({})["lost_file_errors"] == {}
