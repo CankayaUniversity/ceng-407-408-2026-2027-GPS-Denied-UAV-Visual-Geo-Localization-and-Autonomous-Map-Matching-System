@@ -184,7 +184,9 @@ def test_catalog_groups_methods_with_readiness(api: Callable[..., Any]) -> None:
     assert _entry(catalog, "stub_baseline")["status"] == "local_ready"
     game4loc = _entry(catalog, "game4loc")
     assert (game4loc["status"], game4loc["has_adapter"]) == ("colab_only", False)
-    assert "without an adapter" in game4loc["hint"]
+    assert "is not implemented yet" in game4loc["hint"]
+    assert "attach_factory" not in game4loc["hint"]
+    assert not game4loc["hint"].endswith(".")  # the page adds it
 
 
 # ---------- compare ----------

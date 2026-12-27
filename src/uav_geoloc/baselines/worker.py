@@ -133,8 +133,8 @@ def install_hint(registry: BaselineRegistry, spec: BaselineSpec) -> str:
     """Explain what is needed to run a baseline on this machine."""
     if not registry.has_adapter(spec.id):
         return (
-            f"{spec.name} is a catalog entry without an adapter. Implement a BaselineAdapter "
-            "around the authors' code and register it with BaselineRegistry.attach_factory."
+            f"{spec.name} is not implemented yet. It is listed for reference, without an adapter "
+            "that runs the authors' code"
         )
     needs = [_PIP_HINTS.get(name, name) for name in spec.missing_packages()]
     if spec.id == OURS_SPEC.id and not runnable_matchers():

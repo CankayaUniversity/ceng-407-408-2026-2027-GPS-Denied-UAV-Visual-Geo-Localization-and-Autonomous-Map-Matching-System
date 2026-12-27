@@ -1418,10 +1418,10 @@
 
         <div class="panel">
           <div class="panel-title">
-            <span>Colab Worker</span>
+            <span id="h2h-worker-title">Colab Worker</span>
             <span id="h2h-worker-status">Not connected</span>
           </div>
-          <div class="group-grid">
+          <div class="group-grid" id="h2h-worker-fields">
             <div class="field">
               <label for="h2h-worker-url">Worker URL</label>
               <input id="h2h-worker-url" name="h2h_worker_url" type="text" autocomplete="off" spellcheck="false" />
@@ -1431,11 +1431,11 @@
               <input id="h2h-worker-token" name="h2h_worker_token" type="password" autocomplete="off" />
             </div>
           </div>
-          <div class="btn-row">
+          <div class="btn-row" id="h2h-worker-buttons">
             <button id="btn-h2h-connect" class="btn-primary" type="button">Connect</button>
             <button id="btn-h2h-disconnect" class="btn-secondary btn-compact" type="button" disabled>Disconnect</button>
           </div>
-          <p class="hint">Start a worker on Colab with scripts/colab_serve.py --serve worker. Without a worker, export the comparison as batch runs and load the finished comparison.json here.</p>
+          <p class="hint" id="h2h-worker-hint">Start a worker on Colab with scripts/colab_serve.py --serve worker. Without a worker, export the comparison as batch runs and load the finished comparison.json here.</p>
           <div class="btn-row">
             <button id="btn-h2h-export" class="btn-secondary" type="button">Export Colab Command</button>
             <button id="btn-h2h-load" class="btn-secondary" type="button">Load comparison.json</button>
@@ -3416,12 +3416,6 @@
       retrieval_only: "Retrieval only",
       classical: "Classical",
     };
-    const H2H_STATUS = {
-      local_ready: "LOCAL READY",
-      colab_connected: "COLAB CONNECTED",
-      colab_only: "COLAB ONLY",
-      missing_deps: "NOT INSTALLED",
-    };
     // [request field, control, value of a clean frame]; an empty control means "not set".
     const H2H_PARAMS = [
       ["heading_error_deg", "h2h-heading-err", "0"],
@@ -3464,6 +3458,43 @@
       for (const id of ["btn-h2h-random", "btn-h2h-rerun", "btn-h2h-sweep"]) $(id).disabled = off;
     }
 
+    function h2hOnColab() {
+      return Boolean(state.backend && state.backend.mode === "remote_colab");
+    }
+
+    // "Local" is the machine that answers, which is Colab when the whole page is connected to it.
+    function h2hDescribeMethod(method, onColab) {
+      const labels = {
+        local_ready: onColab ? "COLAB READY" : "LOCAL READY",
+        colab_connected: "COLAB CONNECTED",
+        colab_only: "COLAB ONLY",
+        missing_deps: "NOT INSTALLED",
+      };
+      const ready = method.status === "local_ready" || method.status === "colab_connected";
+      const onBackend = onColab && method.status === "local_ready";
+      return {
+        ready,
+        label: ready || method.has_adapter ? labels[method.status] || method.status : "NOT IMPLEMENTED",
+        hint: onBackend ? "Runs on the connected Colab backend" : method.hint,
+      };
+    }
+
+    // On a Colab backend a worker adds nothing, so only the saved comparisons are left.
+    function h2hShowWorker(colab, onColab) {
+      const unused = onColab && !colab.connected;
+      for (const id of ["h2h-worker-fields", "h2h-worker-buttons", "h2h-worker-status"]) {
+        $(id).classList.toggle("hidden", unused);
+      }
+      $("h2h-worker-title").textContent = unused ? "Saved Comparisons" : "Colab Worker";
+      const gpu = colab.environment && colab.environment.gpu;
+      $("h2h-worker-status").textContent = colab.connected
+        ? `Connected: ${colab.url}${gpu ? ` (${gpu})` : ""}`
+        : "Not connected";
+      $("h2h-worker-hint").textContent = unused
+        ? "Export the comparison as batch runs, or load a finished comparison.json."
+        : "Start a worker on Colab with scripts/colab_serve.py --serve worker. Without a worker, export the comparison as batch runs and load the finished comparison.json here.";
+    }
+
     function h2hRenderMethodInfo() {
       for (const side of ["a", "b"]) {
         const method = h2h.catalog.find((m) => m.id === $(`h2h-method-${side}`).value);
@@ -3472,11 +3503,11 @@
           pill.textContent = "—";
           continue;
         }
-        const ready = method.status === "local_ready" || method.status === "colab_connected";
+        const { label, ready, hint } = h2hDescribeMethod(method, h2hOnColab());
         pill.className = ready ? "pill-ok" : "pill-warn";
-        pill.textContent = `[${H2H_STATUS[method.status] || method.status}]`;
+        pill.textContent = `[${label}]`;
         const stub = method.uses_stub ? " Uses stand-in models here." : "";
-        $(`h2h-cite-${side}`).textContent = `${method.citation}. ${method.hint}.${stub}`;
+        $(`h2h-cite-${side}`).textContent = `${method.citation}. ${hint}.${stub}`;
       }
     }
 
@@ -3492,7 +3523,7 @@
           if (method.id === "ours_cascaded") continue;
           const option = document.createElement("option");
           option.value = method.id;
-          option.textContent = `${method.name} [${H2H_STATUS[method.status] || method.status}]`;
+          option.textContent = `${method.name} [${h2hDescribeMethod(method, h2hOnColab()).label}]`;
           group.appendChild(option);
         }
         if (group.children.length > 0) select.appendChild(group);
@@ -3504,10 +3535,7 @@
 
       const colab = data.colab;
       $("btn-h2h-disconnect").disabled = !colab.connected;
-      const gpu = colab.environment && colab.environment.gpu;
-      $("h2h-worker-status").textContent = colab.connected
-        ? `Connected: ${colab.url}${gpu ? ` (${gpu})` : ""}`
-        : "Not connected";
+      h2hShowWorker(colab, h2hOnColab());
       if (colab.error) h2hShowError("h2h-worker-error", `Worker lost: ${colab.error}`);
       h2hRenderMethodInfo();
     }
