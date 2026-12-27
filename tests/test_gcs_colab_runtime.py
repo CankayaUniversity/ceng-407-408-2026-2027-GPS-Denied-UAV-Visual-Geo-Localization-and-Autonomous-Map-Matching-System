@@ -414,3 +414,16 @@ def test_timer_text(tmp_path: Path) -> None:
     )
     result = subprocess.run([node, str(script)], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout) == ["(0.00s)", "(9.88s)", "Done (in 83.40 seconds)", ""]
+
+
+def test_a_kernel_restart_is_explained() -> None:
+    """Regression: the page showed the border of a log box."""
+    lines = [
+        "\u2502 327 \u2502",
+        "\u2570\u2500\u256f",
+        "RuntimeError: Kernel restarting before the code finished.",
+    ]
+    message = colab_runtime._last_lines(lines)
+    assert "memory" in message
+    assert "search radius" in message
+    assert "\u2502" not in message

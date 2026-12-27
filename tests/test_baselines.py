@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -13,9 +14,10 @@ from uav_geoloc.baselines import (
     BaselineQuery,
     BaselineRegistry,
     BaselineSpec,
+    classical,
     default_registry,
 )
-from uav_geoloc.baselines.classical import ClassicalConfig
+from uav_geoloc.baselines.classical import ClassicalBaseline, ClassicalConfig
 from uav_geoloc.baselines.superglue import SUPERGLUE_DIR_ENV
 from uav_geoloc.confidence import ConfidenceCalibrationArtifact, ConfidenceEstimator
 from uav_geoloc.evaluation import circular_heading_error_deg, evaluate_records
@@ -367,3 +369,71 @@ def test_ours_uses_the_requested_search_radius(reference: BaselineMap) -> None:
     )
     with pytest.raises(ValueError, match="base_search_radius_m"):
         wrong.localize(query)
+
+
+def test_sift_reads_a_large_map_in_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: SIFT got the whole map in one call, which filled the memory of Colab."""
+    pytest.importorskip("cv2")
+    image = make_world(1100, 3)
+    whole, _, whole_strength = ClassicalBaseline("sift")._detect(image, 100_000)
+    monkeypatch.setattr(classical, "SIFT_BLOCK_PX", 512)
+    monkeypatch.setattr(classical, "SIFT_MARGIN_PX", 128)
+    baseline = ClassicalBaseline("sift")
+    detect = baseline._detect
+    sizes: list[int] = []
+
+    def spy(part: np.ndarray, *args: Any) -> Any:
+        sizes.append(max(part.shape[:2]))
+        return detect(part, *args)
+
+    monkeypatch.setattr(baseline, "_detect", spy)
+    points, descriptors = baseline._detect_map(image, 100_000)
+    assert len(sizes) == 9
+    assert max(sizes) <= 512 + 2 * 128
+    assert descriptors is not None
+    assert len(points) == len(descriptors)
+    # The same features as in one call, except for a few very large ones.
+    found = {tuple(p) for p in np.round(points, 1)}
+    expected = {tuple(p) for p in np.round(whole, 1)}
+    assert len(found & expected) >= 0.97 * len(expected)
+    assert len(points) == pytest.approx(len(whole), rel=0.03)  # none twice where blocks overlap
+
+    # The limit keeps the strongest features of the whole map, not of each block.
+    few, few_desc = baseline._detect_map(image, 200)
+    assert few_desc is not None
+    assert (len(few), len(few_desc)) == (200, 200)
+    strongest = {tuple(p) for p in np.round(whole[np.argsort(-whole_strength)[:200]], 1)}
+    assert len({tuple(p) for p in np.round(few, 1)} & strongest) >= 0.9 * len(strongest)
+
+
+def test_sift_on_a_small_map_is_unchanged() -> None:
+    pytest.importorskip("cv2")
+    image = make_world(400, 3)
+    baseline = ClassicalBaseline("sift")
+    points, descriptors, _ = baseline._detect(image, 500)
+    map_points, map_descriptors = baseline._detect_map(image, 500)
+    np.testing.assert_array_equal(map_points, points)
+    np.testing.assert_array_equal(map_descriptors, descriptors)
+
+
+@pytest.mark.parametrize("method", ["sift", "orb"])
+def test_matching_works_with_more_features_than_opencv_accepts(
+    method: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: OpenCV refuses 2**18 or more map features, which a map of 2 km has."""
+    pytest.importorskip("cv2")
+    rng = np.random.default_rng(0)
+    size, dtype = (128, np.float32) if method == "sift" else (32, np.uint8)
+    many = rng.integers(0, 256, (1000, size)).astype(dtype)
+    query = many[[5, 400, 999]].copy()
+    baseline = ClassicalBaseline(method)
+    expected = baseline._match(query, many)
+    assert expected == [(0, 5), (1, 400), (2, 999)]
+    for limit in (300, 999):  # 999 leaves a last part with a single feature
+        monkeypatch.setattr(classical, "MATCH_LIMIT", limit, raising=False)
+        assert baseline._match(query, many) == expected
+    # A second match that is as good in another part still makes a match ambiguous.
+    twice = np.concatenate([many, many[5:6]])
+    assert baseline._match(query, twice) == expected[1:]
+    monkeypatch.undo()
+    assert baseline._match(query, np.resize(many, (2**18, size))) == []

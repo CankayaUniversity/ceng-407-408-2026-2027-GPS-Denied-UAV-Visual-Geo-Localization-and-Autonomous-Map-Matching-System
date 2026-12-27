@@ -60,6 +60,7 @@ from uav_geoloc.gcs_ui.engine import (
     QuerySample,
     _OfflineStubDenseMatcher,
     _OfflineStubLocalMatcher,
+    shared_matcher,
 )
 from uav_geoloc.gcs_ui.jobs import (
     _DEFAULT_SWEEP_CONDITIONS,
@@ -521,10 +522,10 @@ def _ours_for_scene(
 ) -> OursCascadedBaseline:
     """Build our pipeline on the scene's extractor and tile index, which are already loaded."""
     local_matcher: LocalMatcher = (
-        _OfflineStubLocalMatcher() if local == "stub" else LOCAL_MATCHERS[local]()
+        _OfflineStubLocalMatcher() if local == "stub" else shared_matcher(LOCAL_MATCHERS[local])
     )
     dense_matcher: DenseMatcher = (
-        _OfflineStubDenseMatcher() if dense == "stub" else DENSE_MATCHERS[dense]()
+        _OfflineStubDenseMatcher() if dense == "stub" else shared_matcher(DENSE_MATCHERS[dense])
     )
     artifact = _load_calibration(engine, str(calibration)) if calibration is not None else None
     estimator = ConfidenceEstimator(

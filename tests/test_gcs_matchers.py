@@ -17,6 +17,7 @@ from uav_geoloc.gcs_ui import (
     LocalBackend,
     RemoteHTTPBackend,
     dispatch_request,
+    head2head,
     load_index_html,
     make_offline_stub_extractor,
 )
@@ -177,3 +178,25 @@ def test_preloading_loads_the_weights_and_not_only_the_wrappers(
     assert errors["roma"] is None
     engine_module.load_all_matchers()
     assert weights == ["SuperPoint", "LightGlue"]
+
+
+def test_head_to_head_uses_the_matchers_of_the_inspector(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: a comparison loaded a second RoMa next to the one of the inspector."""
+    loaded: list[str] = []
+
+    class Local:
+        def __init__(self) -> None:
+            loaded.append("local")
+
+    class Dense:
+        def __init__(self) -> None:
+            loaded.append("dense")
+
+    monkeypatch.setattr(engine_module, "_MATCHERS", {})
+    monkeypatch.setitem(head2head.LOCAL_MATCHERS, "superpoint_lightglue", Local)  # type: ignore[arg-type]
+    monkeypatch.setitem(head2head.DENSE_MATCHERS, "roma", Dense)  # type: ignore[arg-type]
+    engine_module.shared_matcher(Dense)  # as the inspector does
+    engine = GCSSceneEngine.from_synthetic(map_size=300, extractor=make_offline_stub_extractor())
+    for descriptor in ("cls", "gem"):  # each choice of options builds a new pipeline
+        head2head._ours_for_scene(engine, descriptor, "superpoint_lightglue", "roma", None)
+    assert sorted(loaded) == ["dense", "local"]

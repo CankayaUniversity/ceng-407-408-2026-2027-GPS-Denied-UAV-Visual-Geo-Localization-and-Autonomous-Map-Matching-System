@@ -79,7 +79,8 @@ _MATCHERS: dict[Callable[[], Any], Any] = {}
 _MATCHERS_LOCK = threading.Lock()
 
 
-def _shared_matcher(load: Callable[[], Any]) -> Any:
+def shared_matcher(load: Callable[[], Any]) -> Any:
+    """Return the one instance of a matcher that the whole interface uses, and load it once."""
     with _MATCHERS_LOCK:
         if load not in _MATCHERS:
             matcher = load()
@@ -100,7 +101,7 @@ def load_all_matchers() -> dict[str, str | None]:
     errors: dict[str, str | None] = {}
     for name, load in classes.items():
         try:
-            _shared_matcher(load)
+            shared_matcher(load)
             errors[name] = None
         except Exception as exc:  # a missing package or full memory must not stop the others
             errors[name] = f"{type(exc).__name__}: {exc}"
@@ -1117,7 +1118,7 @@ class GCSSceneEngine:
                 else (
                     _OfflineStubLocalMatcher()
                     if stage3_matcher == "stub"
-                    else _shared_matcher(
+                    else shared_matcher(
                         SuperPointLightGlueMatcher
                         if stage3_matcher == "superpoint_lightglue"
                         else LoFTRMatcher
@@ -1166,7 +1167,7 @@ class GCSSceneEngine:
                 else (
                     _OfflineStubDenseMatcher()
                     if stage4_pose == "stub"
-                    else _shared_matcher(RoMaMatcher)
+                    else shared_matcher(RoMaMatcher)
                 )
             )
             pose_estimate = estimate_pose_from_candidates(
