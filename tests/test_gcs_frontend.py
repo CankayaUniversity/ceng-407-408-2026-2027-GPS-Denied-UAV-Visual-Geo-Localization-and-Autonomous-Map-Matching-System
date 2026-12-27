@@ -876,3 +876,18 @@ def test_sweep_offers_only_descriptors_of_the_scene(tmp_path: Path) -> None:
     assert dev[2] == [False, False, False, ""]
     assert only_vlad[0] == [False, True, True, "The loaded scene has no GEM features."]
     assert "showSweepDescriptors(map.descriptors);" in page_html()
+
+
+def test_page_has_simple_titles_and_explains_the_sweep() -> None:
+    html = page_html()
+    name = "UAV Visual Geo-Localization - Project Demo"
+    assert f"<title>{name}</title>" in html
+    assert f"<span>{name}</span>" in html
+    assert "<span>Batch Sweep Results</span>" in html
+    for text in ("GCS Workbench", "Threshold Success", "Both methods get exactly the same frame"):
+        assert text not in html
+    # The note comes before the first card of the tab.
+    panel = html[html.index('id="panel-sweep"') :]
+    note = panel[: panel.index('<div class="panel">')]
+    assert "only runs the tile search (Stage 2)" in note
+    assert "Paired Batch Comparison" in note
