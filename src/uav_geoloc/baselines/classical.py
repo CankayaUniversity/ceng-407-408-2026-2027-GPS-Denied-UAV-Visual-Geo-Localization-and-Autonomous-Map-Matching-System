@@ -25,6 +25,13 @@ from uav_geoloc.tiling import ground_footprint_m
 
 Method = Literal["sift", "orb"]
 
+# SIFT needs about 180 bytes per pixel, so it reads a large map in blocks. The margin lets features
+# near the edge of a block see their surroundings. Both are multiples of 256: a block then starts
+# on the pixel grid of each smaller image that SIFT makes, and finds the same features.
+SIFT_BLOCK_PX = 2048
+SIFT_MARGIN_PX = 256
+MATCH_LIMIT = 200_000  # map features per call: OpenCV refuses 2**18 or more
+
 SIFT_SPEC = BaselineSpec(
     id="classical_sift",
     name="SIFT + homography",
@@ -101,7 +108,8 @@ class ClassicalBaseline:
 
     def _detect(
         self, image: np.ndarray, max_features: int, mask: np.ndarray | None = None
-    ) -> tuple[np.ndarray, np.ndarray | None]:
+    ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
+        """Return the points, descriptors and strengths of features. 0 features: no limit."""
         import cv2
 
         gray = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_RGB2GRAY)
@@ -113,7 +121,39 @@ class ClassicalBaseline:
         )
         keypoints, descriptors = detector.detectAndCompute(gray, mask)
         points = np.array([k.pt for k in keypoints], dtype=np.float64).reshape(-1, 2)
-        return points, descriptors
+        return points, descriptors, np.array([k.response for k in keypoints], dtype=np.float64)
+
+    def _detect_map(
+        self, image: np.ndarray, max_features: int
+    ) -> tuple[np.ndarray, np.ndarray | None]:
+        """Return the strongest features of a map of any size."""
+        height, width = image.shape[:2]
+        block, margin = SIFT_BLOCK_PX, SIFT_MARGIN_PX
+        if self._method != "sift" or max(height, width) <= block + 2 * margin:
+            return self._detect(image, max_features)[:2]
+        points = np.empty((0, 2))
+        descriptors = np.empty((0, 128), dtype=np.float32)
+        strengths = np.empty(0)
+        for row in range(0, height, block):
+            for col in range(0, width, block):
+                top, left = max(0, row - margin), max(0, col - margin)
+                part = image[top : row + block + margin, left : col + block + margin]
+                found, described, strength = self._detect(part, 0)
+                if described is None:
+                    continue
+                found = found + np.array([left, top])
+                # Each feature belongs to the one block that it lies in, without the margin.
+                inside = np.all(
+                    (found >= (col, row)) & (found < (col + block, row + block)), axis=1
+                )
+                points = np.concatenate([points, found[inside]])
+                descriptors = np.concatenate([descriptors, described[inside]])
+                strengths = np.concatenate([strengths, strength[inside]])
+                if len(points) > max_features:
+                    keep = np.sort(np.argsort(-strengths, kind="stable")[:max_features])
+                    points, descriptors = points[keep], descriptors[keep]
+                    strengths = strengths[keep]
+        return points, descriptors if len(points) else None
 
     def _map_features(self, query: BaselineQuery) -> _MapFeatures:
         window = _map_window(query)
@@ -128,7 +168,7 @@ class ClassicalBaseline:
             limit = max(
                 self._config.max_query_features, area // self._config.map_pixels_per_feature
             )
-            points, descriptors = self._detect(query.map.image[row0:row1, col0:col1], limit)
+            points, descriptors = self._detect_map(query.map.image[row0:row1, col0:col1], limit)
             features = _MapFeatures(points + np.array([col0, row0]), descriptors)
         self._cached = (query.map, window, features)
         return features
@@ -141,12 +181,18 @@ class ClassicalBaseline:
         if query_desc is None or map_desc is None or len(map_desc) < 2:
             return []
         norm = cv2.NORM_L2 if self._method == "sift" else cv2.NORM_HAMMING
-        pairs = cv2.BFMatcher(norm).knnMatch(query_desc, map_desc, k=2)
-        return [
-            (p[0].queryIdx, p[0].trainIdx)
-            for p in pairs
-            if len(p) == 2 and p[0].distance < self._config.ratio * p[1].distance
-        ]
+        matcher = cv2.BFMatcher(norm)
+        nearest: list[list[tuple[float, int]]] = [[] for _ in range(len(query_desc))]
+        for start in range(0, len(map_desc), MATCH_LIMIT):
+            part = map_desc[start : start + MATCH_LIMIT]
+            for best, found in zip(nearest, matcher.knnMatch(query_desc, part, k=2), strict=True):
+                best.extend((m.distance, m.trainIdx + start) for m in found)
+        matches = []
+        for i, best in enumerate(nearest):
+            first, second = sorted(best)[:2]
+            if first[0] < self._config.ratio * second[0]:
+                matches.append((i, first[1]))
+        return matches
 
     def localize(self, query: BaselineQuery) -> BaselinePrediction:
         import cv2
@@ -168,7 +214,7 @@ class ClassicalBaseline:
         # Ignore corners the rotation leaves empty: their edges would give false keypoints.
         seen = align(np.full_like(query.image, 255), 0.0)[..., 0]
         mask = cv2.erode(np.where(seen == 255, 255, 0).astype(np.uint8), np.ones((7, 7), np.uint8))
-        points, descriptors = self._detect(aligned, self._config.max_query_features, mask)
+        points, descriptors, _ = self._detect(aligned, self._config.max_query_features, mask)
         matches = self._match(descriptors, map_features.descriptors)
 
         def rejected(message: str, inliers: int = 0) -> BaselinePrediction:

@@ -383,4 +383,9 @@ def _last_lines(lines: Sequence[str] | deque[str], count: int = 3) -> str:
     found = [_DRIVE_ID.sub("<shared folder>", line.strip()) for line in lines if line.strip()]
     if found and found[-1].startswith("error: "):
         return found[-1].removeprefix("error: ")
+    if any("Kernel restarting" in line for line in found[-count:]):
+        return (
+            "Python on Colab was restarted, probably because the memory was full. Start Colab "
+            "again, and use a smaller map or a search radius."
+        )
     return " | ".join(found[-count:]) or "no output"
