@@ -926,6 +926,17 @@ def test_export_sends_the_selected_scene_settings() -> None:
     assert "current Inspector and Sweep settings" not in html
 
 
+def test_frame_cards_without_an_image_show_a_note() -> None:
+    html = page_html()
+    for image in ("img-query", "img-aligned", "h2h-img-original", "h2h-img-manipulated"):
+        card = re.search(rf'<img id="{image}"[^>]*/>\s*<p class="strip-empty">([^<]+)</p>', html)
+        assert card is not None, image
+        assert "Random UAV Frame" in card.group(1)
+    # Only one of the two is visible, depending on whether the image has a source.
+    assert ".strip-card img:not([src]) { display: none; }" in html
+    assert ".strip-card img[src] + .strip-empty { display: none; }" in html
+
+
 def test_results_can_be_downloaded(tmp_path: Path) -> None:
     body = """
       const saved = [];
