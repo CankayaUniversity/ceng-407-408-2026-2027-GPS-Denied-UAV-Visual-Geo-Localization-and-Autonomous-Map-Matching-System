@@ -271,6 +271,21 @@
       background: #060912;
       display: block;
     }
+    .strip-card img:not([src]) { display: none; }
+    .strip-card img[src] + .strip-empty { display: none; }
+    .strip-empty {
+      aspect-ratio: 1 / 1;
+      margin: 0;
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      border: 1px dashed var(--border);
+      border-radius: 5px;
+    }
     .strip-step {
       display: flex;
       justify-content: space-between;
@@ -890,10 +905,12 @@
             <div class="strip-card" id="strip-original">
               <div class="strip-step"><strong>Original UAV Frame</strong><span>Raw Nadir</span></div>
               <img id="img-query" alt="Original raw UAV frame" />
+              <p class="strip-empty">No frame yet. Press Random UAV Frame or click the map.</p>
             </div>
             <div class="strip-card highlight" id="strip-manipulated">
               <div class="strip-step"><strong>Manipulated Query</strong><span id="manipulated-tag">North-Aligned</span></div>
               <img id="img-aligned" alt="Manipulated query frame entering pipeline" />
+              <p class="strip-empty">No frame yet. Press Random UAV Frame or click the map.</p>
             </div>
           </div>
 
@@ -1543,10 +1560,12 @@
               <div class="strip-card">
                 <div class="strip-step"><strong>Original UAV Frame</strong><span>Before manipulation</span></div>
                 <img id="h2h-img-original" alt="Original UAV frame" />
+                <p class="strip-empty">No frame yet. Press Random UAV Frame or click the map.</p>
               </div>
               <div class="strip-card highlight">
                 <div class="strip-step"><strong>Manipulated Query</strong><span>Input of both methods</span></div>
                 <img id="h2h-img-manipulated" alt="Manipulated frame given to both methods" />
+                <p class="strip-empty">No frame yet. Press Random UAV Frame or click the map.</p>
               </div>
             </div>
           </div>
