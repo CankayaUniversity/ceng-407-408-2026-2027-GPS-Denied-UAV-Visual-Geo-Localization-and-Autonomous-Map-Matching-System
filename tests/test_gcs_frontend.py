@@ -791,3 +791,12 @@ def test_sweep_tab_has_no_technical_texts() -> None:
     for text in ("Triggers POST", "Inline SVG", "sweep-job-id", "coverage-caption"):
         assert text not in html
     assert "Run the sweep for first results." in html
+
+
+def test_sweep_cards_have_plain_titles() -> None:
+    html = page_html()
+    assert "McNemar &middot; Wilcoxon" not in html
+    assert "<span>POST /api/export-config</span>" not in html
+    title = html.index("<span>Paired Run Comparison</span>")
+    intro = html.index("Compares with McNemar, Wilcoxon, Holm and TOST tests.")
+    assert title < intro < html.index('id="compare-run-a"')
