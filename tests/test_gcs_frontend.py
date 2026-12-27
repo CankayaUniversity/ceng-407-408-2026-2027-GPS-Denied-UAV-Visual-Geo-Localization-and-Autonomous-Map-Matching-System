@@ -924,3 +924,29 @@ def test_export_sends_the_selected_scene_settings() -> None:
     assert payload.index("seed: Number") < payload.index("...collectSceneParams()")
     assert "data.notes" in export
     assert "current Inspector and Sweep settings" not in html
+
+
+def test_results_can_be_downloaded(tmp_path: Path) -> None:
+    body = """
+      const saved = [];
+      class Blob { constructor(parts) { this.text = parts.join(""); } }
+      const URL = { createObjectURL: (blob) => blob.text, revokeObjectURL: () => {} };
+      const link = { click() { saved.push([this.download, JSON.parse(this.href)]); } };
+      const document = { createElement: () => link };
+      const setTimeout = (run) => run();
+      downloadJson({ seed: 4 }, "sweep_a b/c_seed4");
+      console.log(JSON.stringify(saved));
+    """
+    assert run_page_functions(tmp_path, ("downloadJson",), body) == [
+        ["sweep_a_b_c_seed4.json", {"seed": 4}]
+    ]
+
+
+def test_result_cards_offer_a_download_and_say_that_nothing_is_saved() -> None:
+    html = page_html()
+    for button in ("btn-sweep-download", "btn-h2h-download"):
+        # Nothing to download until there is a result.
+        assert re.search(rf'<button id="{button}"[^>]* disabled>', html)
+        assert f'$("{button}").disabled = false;' in html
+        assert f'$("{button}").addEventListener("click"' in html
+    assert html.count("Results are not saved") == 2
