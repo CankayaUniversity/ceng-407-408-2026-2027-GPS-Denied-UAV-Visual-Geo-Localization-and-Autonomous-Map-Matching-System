@@ -1042,18 +1042,21 @@ class GCSSceneEngine:
         sign = float(rng.choice([-1.0, 1.0])) if heading_error_deg != 0 else 1.0
         telemetry_heading = (true_heading + sign * abs(heading_error_deg)) % 360.0
         telemetry_alt = true_altitude_m
+        # Stages 3 and 4 always use this image: Stage 4 derives the altitude from its scale.
+        match_u8 = preprocess_query(query_u8, telemetry_heading)
+        aligned_u8 = match_u8
         if altitude_error_m != 0.0:
             telemetry_alt = max(1.0, true_altitude_m + altitude_error_m)
+            # At the true resolution of the query, the zoom is telemetry / true altitude.
+            query_mpp = ground_footprint_m(true_altitude_m, self.fov_deg) / query_u8.shape[1]
             aligned_u8 = preprocess_query(
                 query_u8,
                 telemetry_heading,
                 altitude_m=telemetry_alt,
                 fov_deg=self.fov_deg,
-                tile_resolution_m=abs(self.transform[0]),
+                tile_resolution_m=query_mpp,
                 output_size=(query_u8.shape[0], query_u8.shape[1]),
             )
-        else:
-            aligned_u8 = preprocess_query(query_u8, telemetry_heading)
 
         # Stage 2: FAISS IndexFlatIP retrieval with optional expanding search radius R.
         feats = self.extractor([aligned_u8])
@@ -1121,7 +1124,7 @@ class GCSSceneEngine:
                 )
             )
             reranked = rerank_candidates(
-                aligned_u8,
+                match_u8,
                 cand_tiles,
                 active_local,
                 top_k=len(cand_tiles),
@@ -1166,7 +1169,7 @@ class GCSSceneEngine:
                 )
             )
             pose_estimate = estimate_pose_from_candidates(
-                aligned_u8,
+                match_u8,
                 stage4_candidates,
                 self.transform,
                 self.fov_deg,
@@ -1279,12 +1282,16 @@ class GCSSceneEngine:
             )
 
         top1 = top_tiles[0]
+        # As in ``LocalizationPipeline``: the best tile does not replace a pose that was not found.
+        pose_missing = stage4_summary is not None and pose_estimate is None
         if pose_estimate is not None:
             signals = ConfidenceSignals.from_pose_estimate(pose_estimate)
             confidence = compute_confidence_score(signals)
             match_count_sig = signals.match_count
             inlier_ratio_sig = signals.inlier_ratio
             top2_margin_sig = float(signals.top2_margin)
+        elif pose_missing:
+            confidence, match_count_sig, inlier_ratio_sig, top2_margin_sig = 0.0, 0, 0.0, 0.0
         else:
             margin = (
                 (top1.similarity - top_tiles[1].similarity)
@@ -1299,7 +1306,7 @@ class GCSSceneEngine:
             inlier_ratio_sig = 0.0
             top2_margin_sig = float(max(margin, 0.0))
 
-        if confidence < confidence_threshold:
+        if pose_missing or confidence < confidence_threshold:
             status = "no reliable position found"
             predicted_xy: tuple[float, float] | None = None
             horizontal_error_m: float | None = None
