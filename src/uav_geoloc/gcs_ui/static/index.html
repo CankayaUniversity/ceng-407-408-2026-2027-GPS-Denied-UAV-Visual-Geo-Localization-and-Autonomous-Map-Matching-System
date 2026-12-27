@@ -3574,6 +3574,19 @@
       return data;
     }
 
+    // Wait for a background job. An older backend answers with the result instead of a job.
+    async function h2hJobResult(job, onUpdate) {
+      if (!job.status) return job;
+      const path = `/api/jobs/${encodeURIComponent(job.job_id)}`;
+      while (job.status !== "completed") {
+        if (job.status === "failed") throw new Error(job.error || "unknown error");
+        onUpdate(job);
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        job = await h2hRequest(path);
+      }
+      return job.result;
+    }
+
     function h2hShowError(id, message) {
       $(id).textContent = message || "";
       $(id).classList.toggle("hidden", !message);
@@ -3856,7 +3869,11 @@
         body.map_row = h2h.point.row;
       }
       try {
-        const result = await h2hRequest("/api/tab3/compare", body);
+        // As a job: a slow method on a full map can take longer than a request to Colab may.
+        const started = await h2hRequest("/api/tab3/compare", { ...body, async: true });
+        const result = await h2hJobResult(started, (job) => {
+          if (scene === h2h.scene) $("h2h-query-meta").textContent = `${job.step || "Starting"}...`;
+        });
         if (scene !== h2h.scene) return; // another scene was loaded meanwhile
         h2h.result = result;
         const query = result.query_meta;
@@ -3941,20 +3958,16 @@
       h2hUpdateButtons();
       h2hProgress(0, "Starting...");
       try {
-        let job = await h2hRequest("/api/tab3/sweep", {
+        const started = await h2hRequest("/api/tab3/sweep", {
           ...h2hMethods(),
           num_frames: Number($("h2h-num-frames").value || 12),
           seed: Number($("h2h-batch-seed").value || 0),
           conditions: h2hConditions(),
         });
-        const jobPath = `/api/jobs/${encodeURIComponent(job.job_id)}`;
-        while (job.status !== "completed") {
-          if (job.status === "failed") throw new Error(job.error || "unknown error");
+        const result = await h2hJobResult(started, (job) => {
           h2hProgress(Number(job.progress || 0), `Status: ${job.status}`);
-          await new Promise((resolve) => setTimeout(resolve, 700));
-          job = await h2hRequest(jobPath);
-        }
-        h2hRenderBatch(job.result, "Live run");
+        });
+        h2hRenderBatch(result, "Live run");
         h2hProgress(1, "Completed");
       } catch (err) {
         h2hProgress(0, `Failed: ${err.message}`);

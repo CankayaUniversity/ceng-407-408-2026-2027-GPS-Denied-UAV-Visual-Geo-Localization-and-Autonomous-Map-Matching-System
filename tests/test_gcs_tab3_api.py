@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -628,3 +629,61 @@ def test_export_uses_real_models_and_lists_open_points(
     unavailable = api("POST", "/api/tab3/export-colab", {"method_b": "sample4geo"})[1]
     assert any("without an adapter" in n for n in unavailable["notes"])
     assert api("POST", "/api/tab3/export-colab", {})[0] == 400
+
+
+def test_a_comparison_can_run_as_a_job(
+    api: Callable[..., Any], engine: GCSSceneEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: a slow method on Colab ended the request, and its result was lost."""
+    request = {"method_a": "stub_baseline", "method_b": "stub_baseline", "seed": 3}
+    expected = api("POST", "/api/tab3/compare", request)[1]
+    started, go_on = threading.Event(), threading.Event()
+    localize = StubBaseline.localize
+
+    def slow(self: StubBaseline, query: BaselineQuery) -> BaselinePrediction:
+        started.set()
+        assert go_on.wait(30)
+        return localize(self, query)
+
+    monkeypatch.setattr(StubBaseline, "localize", slow)
+    status, queued = api("POST", "/api/tab3/compare", {**request, "async": True})
+    assert status == 202
+    assert started.wait(30)
+    job = api("GET", f"/api/jobs/{queued['job_id']}")[1]
+    assert (job["status"], job["step"]) == ("running", "Running Stub (tests only) (1 of 2)")
+    assert api("POST", "/api/tab3/compare", request)[0] == 409  # one at a time
+    go_on.set()
+    for _ in range(300):
+        job = api("GET", f"/api/jobs/{queued['job_id']}")[1]
+        if job["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert job["status"] == "completed", job
+    for method in ("method_a", "method_b"):
+        assert expected[method]["predicted_xy"] is not None
+        assert job["result"][method]["predicted_xy"] == expected[method]["predicted_xy"]
+    assert job["result"]["query_meta"] == expected["query_meta"]
+    assert not api.service._busy.locked()  # type: ignore[attr-defined]
+
+
+def test_a_failed_comparison_job_leaves_the_service_free(
+    api: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = {"method_a": "stub_baseline", "method_b": "stub_baseline", "async": True}
+    # Wrong settings are answered at once.
+    assert api("POST", "/api/tab3/compare", {**request, "method_b": "nope"})[0] == 400
+
+    def fail(*_: Any) -> Any:
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(StubBaseline, "localize", fail)
+    _, job = api("POST", "/api/tab3/compare", request, wait=True)
+    assert (job["status"], job["error"]) == ("failed", "CUDA out of memory")
+    assert not api.service._busy.locked()  # type: ignore[attr-defined]
+
+
+def test_a_remote_comparison_job_is_passed_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(RemoteHTTPBackend, "_request_json", lambda *_, **__: {"job_id": "abc"})
+    backend = RemoteHTTPBackend("https://example.trycloudflare.com", token=TOKEN)
+    body = json.dumps({"method_b": "x", "async": True}).encode()
+    assert dispatch_request(None, "POST", "/api/tab3/compare", body, backend=backend)[0] == 202
