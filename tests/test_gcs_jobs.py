@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from uav_geoloc import gcs_ui
 from uav_geoloc.config import load_experiment_config
@@ -199,6 +200,7 @@ def test_page_shows_the_rates_and_curve_of_a_sweep(tmp_path: Path) -> None:
         "sweepCurves",
         "curveCaption",
         "renderSweepCurve",
+        "showSweepScene",
         "renderSweepResults",
     )
     script = tmp_path / "sweep.js"
@@ -523,7 +525,7 @@ def test_sweep_with_perturbations_and_abstention() -> None:
 
 def test_compare_runs_row_level_frame_errors_and_misaligned_none(tmp_path: Path) -> None:
     artifacts_dir = tmp_path / "artifacts"
-    # None at different indices must be dropped as pairs, never shifted!
+    # None at different indices must never shift the pairs.
     _write_results(
         artifacts_dir,
         "pa",
@@ -537,10 +539,13 @@ def test_compare_runs_row_level_frame_errors_and_misaligned_none(tmp_path: Path)
         per_frame_errors_m=[1.0, 28.0, None, 35.0, 6.0],
     )
     res = compare_runs(run_a="pa", run_b="pb", metric="success_25m", artifacts_dir=artifacts_dir)
-    # Only indices 1, 3, 4 are non-None in both -> 3 pairs.
+    # Only indices 1, 3, 4 have an error in both -> 3 pairs for the Wilcoxon test.
     assert res["n_pairs"] == 3
-    assert res["mcnemar"]["n10"] == 1
-    assert res["mcnemar"]["n01"] == 0
+    assert res["wilcoxon"]["n_total"] == 3
+    # A frame without a position is a failure: A wins frames 1 and 2, and B wins frame 0.
+    assert res["n_frames"] == 5
+    assert res["mcnemar"]["n10"] == 2
+    assert res["mcnemar"]["n01"] == 1
 
     # Nested sweep-style rows with per_frame_errors_m inside metrics.
     _write_results(
@@ -598,3 +603,58 @@ def test_export_experiment_config_nested_roundtrip(tmp_path: Path) -> None:
     assert loaded.retrieval.descriptors == ("cls", "gem", "vlad")
     assert loaded.retrieval.batch_size == 8
     assert len(loaded.conditions) == 2
+
+
+def _write_row(folder: Path, name: str, errors: list[float | None], r_at_1: float) -> None:
+    row = {"condition": "ideal", "descriptor": "gem", "r_at_1": r_at_1}
+    _write_results(folder, name, [{**row, "per_frame_errors_m": errors}])
+
+
+def test_compare_runs_counts_rejected_frames_as_failures(tmp_path: Path) -> None:
+    _write_row(tmp_path, "half", [5.0] * 10 + [None] * 10, 0.5)
+    _write_row(tmp_path, "full", [5.0] * 20, 1.0)
+    _write_row(tmp_path, "none", [None] * 20, 0.0)
+    res = compare_runs(run_a="half", run_b="full", metric="success_25m", artifacts_dir=tmp_path)
+    assert (res["mcnemar"]["n10"], res["mcnemar"]["n01"]) == (0, 10)
+    assert res["mcnemar"]["p_value_exact"] == pytest.approx(2 / 2**10)
+    assert (res["n_frames"], res["n_pairs"]) == (20, 10)
+    # Without a frame that both localized, only the success tests are possible.
+    res = compare_runs(run_a="none", run_b="full", metric="success_25m", artifacts_dir=tmp_path)
+    assert res["mcnemar"]["n01"] == 20
+    assert res["wilcoxon"] is None
+
+
+def test_compare_runs_never_replaces_recall_by_errors(tmp_path: Path) -> None:
+    _write_row(tmp_path, "a", [20.0] * 3, 0.25)
+    _write_row(tmp_path, "b", [20.0] * 3, 0.75)
+    res = compare_runs(run_a="a", run_b="b", metric="r_at_1", artifacts_dir=tmp_path)
+    assert (res["summary"]["mean_a"], res["summary"]["mean_b"]) == (0.25, 0.75)
+    assert res["mcnemar"] is None
+
+
+def test_export_keeps_the_region_and_names_what_it_leaves_out() -> None:
+    ticked = {"conditions": ["ideal"], "descriptors": ["gem"]}
+    plain = export_experiment_config({**ticked, "source": "synthetic"})
+    assert plain["notes"] == []
+
+    visloc = {**ticked, "source": "uav_visloc", "split": "val"}
+    chosen = export_experiment_config({**visloc, "region_id": "09", "query_frames": "real"})
+    assert yaml.safe_load(chosen["yaml"])["dataset"]["region_id"] == "09"
+    assert chosen["notes"] == []
+    automatic = export_experiment_config({**visloc, "query_frames": "map_crops"})
+    assert any("first region of the split" in n for n in automatic["notes"])
+    assert any("real UAV photos" in n for n in automatic["notes"])
+
+    settings = {"search_radius_m": 250.0, "stage3_matcher": "loftr", "stage4_pose": "roma"}
+    inspector = {**settings, "heading_error_deg": 25.0, "brightness_gain": 1.0}
+    (note,) = export_experiment_config({**ticked, **inspector})["notes"]
+    for name in ("heading error", "search radius", "Stage 3 matcher", "Stage 4 pose"):
+        assert name in note
+    assert "brightness" not in note
+    # Without ticked conditions, the sliders are the condition.
+    (note,) = export_experiment_config(inspector)["notes"]
+    assert "Stage 3 matcher" in note
+    assert "search radius" not in note
+
+    (note,) = export_experiment_config({**ticked, "source": "custom_geotiff"})["notes"]
+    assert "cannot load" in note

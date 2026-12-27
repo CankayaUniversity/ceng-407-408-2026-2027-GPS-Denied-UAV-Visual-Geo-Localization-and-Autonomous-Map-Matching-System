@@ -1252,7 +1252,7 @@
         <div class="panel span-2">
           <div class="panel-title">
             <span>Batch Sweep Results</span>
-            <span id="sweep-summary-meta">&mdash;</span>
+            <span id="sweep-summary-meta"></span>
           </div>
           <div style="overflow-x:auto;">
             <table id="sweep-results-table">
@@ -1331,7 +1331,7 @@
               <span>Experiment YAML</span>
               <button id="btn-copy-yaml" class="btn-secondary btn-compact" type="button">Copy YAML</button>
             </div>
-            <pre class="code-out" id="export-yaml"># Click "Generate YAML &amp; CLI" to export current Inspector and Sweep settings.</pre>
+            <pre class="code-out" id="export-yaml"># Click "Generate YAML &amp; CLI" to export the selected source and the sweep settings.</pre>
           </div>
           <div class="export-block">
             <div class="export-header">
@@ -1347,7 +1347,7 @@
             </div>
             <pre class="code-out" id="export-local-cmd">uv run python scripts/run_experiment.py --config configs/exported.yaml</pre>
           </div>
-          <p class="hint" id="export-hint">Exports current parameters into a validated YAML config plus Colab and local CLI invocations.</p>
+          <p class="hint" id="export-hint">Exports the source selected at the top of the page and the sweep settings.</p>
         </div>
 
         <div class="panel span-2" id="artifacts-section" style="display:none;">
@@ -2884,6 +2884,7 @@
       state.map = map;
       syncSceneControls(map);
       showSweepDescriptors(map.descriptors);
+      showSweepScene();
       $("badge-map").textContent = map.name;
       $("badge-crs").textContent = map.epsg ? `UTM EPSG:${map.epsg}` : "Local Metric";
       $("badge-tiles").textContent = String(map.num_tiles);
@@ -3061,6 +3062,15 @@
       });
     }
 
+    // The results stay when another scene is loaded, so they say where they come from.
+    function showSweepScene() {
+      const result = state.lastSweepResult;
+      const other = result && state.map && result.scene !== state.map.name;
+      $("sweep-summary-meta").textContent = result
+        ? `Scene: ${result.scene} · ${result.num_frames} frames · seed ${result.seed}${other ? " · NOT the scene that is loaded now" : ""}`
+        : "";
+    }
+
     function renderSweepResults(result) {
       state.lastSweepResult = result;
       const tbody = $("sweep-results-tbody");
@@ -3083,7 +3093,7 @@
           tbody.appendChild(tr);
         }
       }
-      $("sweep-summary-meta").textContent = `${rows.length} row(s)`;
+      showSweepScene();
       updateCurveLimits(result);
       renderSweepCurve();
     }
@@ -3214,10 +3224,9 @@
       const payload = {
         ...collectInspectorParams(state.lastPoint, state.lastHeading),
         source: $("ctrl-source").value,
-        split: $("ctrl-source-split").value,
-        area: collectSceneParams().area,
         num_frames: Number($("sweep-num-frames").value || 20),
         seed: Number($("sweep-seed").value || 0),
+        ...collectSceneParams(),  // with the seed of a synthetic map, or it would be another map
         descriptors: [...document.querySelectorAll("input[name='sweep_descriptors']:checked")]
           .map((el) => el.value),
         conditions: [...document.querySelectorAll("input[name='sweep_conditions']:checked")]
@@ -3236,7 +3245,7 @@
         if (data.yaml) $("export-yaml").textContent = data.yaml;
         if (data.colab_command) $("export-colab-cmd").textContent = data.colab_command;
         if (data.local_command) $("export-local-cmd").textContent = data.local_command;
-        $("export-hint").textContent = "Config exported and ready to copy.";
+        $("export-hint").textContent = ["Config exported and ready to copy.", ...(data.notes || [])].join(" ");
       } catch (err) {
         $("export-hint").textContent = `Export unavailable: ${err.message}`;
       } finally {

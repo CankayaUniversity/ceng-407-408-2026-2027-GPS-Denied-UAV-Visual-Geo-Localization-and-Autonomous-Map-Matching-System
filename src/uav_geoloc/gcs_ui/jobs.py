@@ -8,7 +8,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -615,34 +615,51 @@ def _parse_threshold_from_metric(metric: str, default: float = 25.0) -> float:
     return float(match.group(1)) if match else default
 
 
+def _pair_frame_errors(
+    raw_a: Sequence[float | None],
+    raw_b: Sequence[float | None],
+    labels: list[str],
+    threshold_m: float,
+) -> tuple[list[int], list[float] | None, list[int], list[float] | None, list[str]]:
+    """Return successes of all frames, and errors and labels of those that both runs localized."""
+    success_a, success_b = (
+        [int(v is not None and float(v) <= threshold_m) for v in raw] for raw in (raw_a, raw_b)
+    )
+    both = [
+        (float(a), float(b), label)
+        for a, b, label in zip(raw_a, raw_b, labels, strict=True)
+        if a is not None and b is not None
+    ]
+    if not both:
+        return success_a, None, success_b, None, labels
+    errors_a, errors_b, both_labels = (list(column) for column in zip(*both, strict=True))
+    return success_a, errors_a, success_b, errors_b, both_labels
+
+
 def _extract_paired_from_payloads(
     payload_a: dict[str, Any],
     payload_b: dict[str, Any],
     metric: str,
 ) -> tuple[list[int] | None, list[float] | None, list[int] | None, list[float] | None, list[str]]:
-    """Extract paired binary success and/or continuous arrays from two ``results.json`` dicts."""
+    """Extract paired binary success and/or continuous arrays from two ``results.json`` dicts.
+
+    A frame without a position (``None``) is a failure in the success arrays. The error arrays
+    only hold frames that both runs localized, so they can be shorter.
+    """
+    # Recall is no function of the position errors, so it only uses the aggregate rows.
+    uses_errors = not metric.startswith("r_at_")
+    thr = _parse_threshold_from_metric(metric)
     # Prefer frame-level arrays when both artifacts expose them.
     if (
-        isinstance(payload_a.get("per_frame_errors_m"), list)
+        uses_errors
+        and isinstance(payload_a.get("per_frame_errors_m"), list)
         and isinstance(payload_b.get("per_frame_errors_m"), list)
         and len(payload_a["per_frame_errors_m"]) == len(payload_b["per_frame_errors_m"])
     ):
-        err_a: list[float] = []
-        err_b: list[float] = []
-        labels: list[str] = []
-        for i, (va, vb) in enumerate(
-            zip(payload_a["per_frame_errors_m"], payload_b["per_frame_errors_m"], strict=True)
-        ):
-            if va is None or vb is None:
-                continue
-            err_a.append(float(va))
-            err_b.append(float(vb))
-            labels.append(f"frame_{i}")
-        if err_a:
-            thr = _parse_threshold_from_metric(metric)
-            succ_a = [int(v <= thr) for v in err_a]
-            succ_b = [int(v <= thr) for v in err_b]
-            return succ_a, err_a, succ_b, err_b, labels
+        raw_a, raw_b = payload_a["per_frame_errors_m"], payload_b["per_frame_errors_m"]
+        if raw_a:
+            labels = [f"frame_{i}" for i in range(len(raw_a))]
+            return _pair_frame_errors(raw_a, raw_b, labels, thr)
 
     if (
         isinstance(payload_a.get("per_frame_success"), list)
@@ -675,37 +692,22 @@ def _extract_paired_from_payloads(
         raise ValueError("Runs share no matching (condition, descriptor) metric rows")
 
     # If rows contain frame-level arrays (e.g., exported sweep JSON), pair those directly.
-    paired_err_a: list[float] = []
-    paired_err_b: list[float] = []
-    paired_succ_a: list[int] = []
-    paired_succ_b: list[int] = []
-    row_labels: list[str] = []
-    all_have_frame_errors = all(
+    all_have_frame_errors = uses_errors and all(
         isinstance(map_a[k].get("per_frame_errors_m"), list)
         and isinstance(map_b[k].get("per_frame_errors_m"), list)
         and len(map_a[k]["per_frame_errors_m"]) == len(map_b[k]["per_frame_errors_m"])
         for k in shared_keys
     )
     if all_have_frame_errors:
-        thr = _parse_threshold_from_metric(metric)
-        for key in shared_keys:
-            for i, (va, vb) in enumerate(
-                zip(
-                    map_a[key]["per_frame_errors_m"],
-                    map_b[key]["per_frame_errors_m"],
-                    strict=True,
-                )
-            ):
-                if va is None or vb is None:
-                    continue
-                fa, fb = float(va), float(vb)
-                paired_err_a.append(fa)
-                paired_err_b.append(fb)
-                paired_succ_a.append(int(fa <= thr))
-                paired_succ_b.append(int(fb <= thr))
-                row_labels.append(f"{key[0]}|{key[1]}|{i}")
-        if paired_err_a:
-            return paired_succ_a, paired_err_a, paired_succ_b, paired_err_b, row_labels
+        all_a = [v for key in shared_keys for v in map_a[key]["per_frame_errors_m"]]
+        all_b = [v for key in shared_keys for v in map_b[key]["per_frame_errors_m"]]
+        if all_a:
+            labels = [
+                f"{key[0]}|{key[1]}|{i}"
+                for key in shared_keys
+                for i in range(len(map_a[key]["per_frame_errors_m"]))
+            ]
+            return _pair_frame_errors(all_a, all_b, labels, thr)
 
     # Fall back to paired aggregate metric values across shared (condition, descriptor) rows.
     vals_a: list[float] = []
@@ -855,6 +857,7 @@ def compare_runs(
             "alpha": float(alpha),
             "tost_margin": float(tost_margin),
             "n_pairs": n_pairs,
+            "n_frames": len(succ_a_list) if succ_a_list is not None else None,
             "mcnemar": asdict(mcnemar_res) if mcnemar_res is not None else None,
             "wilcoxon": asdict(wilcoxon_res) if wilcoxon_res is not None else None,
             "tost": asdict(tost_res) if tost_res is not None else None,
@@ -873,6 +876,53 @@ def compare_runs(
 def _slugify(name: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip()).strip("_").lower()
     return slug or "gcs_export"
+
+
+# Inspector settings with their value of "off", for the note on what an export leaves out.
+_CONDITION_SETTINGS: tuple[tuple[str, str, float], ...] = (
+    ("heading_error_deg", "heading error", 0.0),
+    ("search_radius_m", "search radius", 0.0),
+    ("noise_sigma", "image noise", 0.0),
+    ("brightness_gain", "brightness", 1.0),
+    ("pitch_deg", "pitch", 0.0),
+    ("roll_deg", "roll", 0.0),
+    ("defocus_blur_sigma", "defocus blur", 0.0),
+    ("motion_blur_px", "motion blur", 0.0),
+    ("speed_mps", "speed blur", 0.0),
+)
+_INSPECTOR_ONLY_SETTINGS: tuple[tuple[str, str, float | str], ...] = (
+    ("altitude_error_m", "altitude error", 0.0),
+    ("snr_db", "SNR", ""),
+    ("packet_loss_prob", "packet loss", 0.0),
+    ("frames_since_fix", "frames since fix", 0.0),
+    ("confidence_threshold", "confidence threshold", 0.0),
+    ("stage3_matcher", "Stage 3 matcher", "none"),
+    ("stage4_pose", "Stage 4 pose", "none"),
+)
+
+
+def _export_notes(params: Mapping[str, Any], dataset: DatasetConfig) -> list[str]:
+    """Say what the exported experiment does differently from the page."""
+    notes: list[str] = []
+    if dataset.name == "custom_geotiff":
+        notes.append("Experiments cannot load a custom GeoTIFF, so this config will not run.")
+    if dataset.name == "uav_visloc":
+        if dataset.region_id is None:
+            notes.append(
+                "No region is chosen, so the experiment uses the first region of the split."
+            )
+        if params.get("query_frames") == "map_crops":
+            notes.append("The experiment uses real UAV photos, not map crops.")
+    settings: list[tuple[str, str, float | str]] = [*_INSPECTOR_ONLY_SETTINGS]
+    if params.get("conditions") is not None:
+        settings = [*_CONDITION_SETTINGS, *settings]
+    unused = [label for name, label, off in settings if params.get(name) not in (None, "", off)]
+    if unused:
+        notes.append(
+            "An experiment only runs the tile search with the conditions in the config. "
+            f"These Inspector settings are left out: {', '.join(unused)}."
+        )
+    return notes
 
 
 def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
@@ -898,6 +948,7 @@ def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
         frame_size = int(ds_raw.get("frame_size", 224))
         tile_overlap = float(ds_raw.get("tile_overlap", 0.5))
         area = parse_area(ds_raw.get("area"))
+        region_id = ds_raw.get("region_id")
     else:
         ds_name = str(ds_raw or params.get("source") or "synthetic")
         split = str(params.get("split", "dev"))
@@ -910,6 +961,7 @@ def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
         frame_size = int(params.get("frame_size", 224))
         tile_overlap = float(params.get("tile_overlap", 0.5))
         area = parse_area(params.get("area"))
+        region_id = params.get("region_id")
 
     if split not in VALID_SPLITS:
         raise ValueError(f"dataset.split must be one of {VALID_SPLITS}, got {split!r}")
@@ -926,6 +978,7 @@ def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
         frame_size=frame_size,
         tile_overlap=tile_overlap,
         area=area,
+        region_id=str(region_id) if region_id not in (None, "") else None,
     )
 
     # Retrieval section.
@@ -1015,4 +1068,5 @@ def export_experiment_config(params: dict[str, Any]) -> dict[str, Any]:
         "yaml": yaml_text,
         "colab_command": colab_command,
         "local_command": local_command,
+        "notes": _export_notes(params, dataset),
     }
